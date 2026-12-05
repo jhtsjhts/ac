@@ -28,13 +28,13 @@ COACH_FEATURES = [
     "coach_prior_teams", "coach_prior_dismissals", "coach_dismissal_rate",
     "coach_awards", "coach_former_player",
 ]
-LEAGUE_FEATURES = ["league_change_rate_last5", "league_teams"]
-FEATURES = TEAM_FEATURES + ORGANISATION_FEATURES + COACH_FEATURES + LEAGUE_FEATURES
+FEATURES = TEAM_FEATURES + ORGANISATION_FEATURES + COACH_FEATURES
 FEATURE_GROUPS = {
     "team": TEAM_FEATURES, "organisation": ORGANISATION_FEATURES,
-    "coach": COACH_FEATURES, "league": LEAGUE_FEATURES,
+    "coach": COACH_FEATURES,
 }
 COACH_MODES = ("known", "unknown")
+COACH_TEAM_FEATURES = ["coach_team_games", "coach_team_win_rate"]
 
 
 def as_set(value) -> frozenset:
@@ -84,8 +84,6 @@ def build_features(seasons: pd.DataFrame, rows: pd.DataFrame, history: CoachHist
     if coach_mode not in COACH_MODES:
         raise ValueError(f"Unknown coach availability mode: {coach_mode}")
     franchises = {key: group.sort_values("year") for key, group in seasons.groupby("franchID")}
-    rates = seasons.groupby("year")["in_season_change"].mean()
-    league_size = seasons.groupby("year").size()
     out = []
     for team in rows.to_dict("records"):
         year = int(team["year"])
@@ -94,10 +92,6 @@ def build_features(seasons: pd.DataFrame, rows: pd.DataFrame, history: CoachHist
         row = {key: team.get(key) for key in ["year", "lgID", "tmID", "franchID", "name"]}
         row.update(dict.fromkeys(FEATURES, np.nan))
         row["franchise_seasons"] = len(past)
-
-        previous_years = [y for y in rates.index if y < year][-5:]
-        row["league_change_rate_last5"] = rates.loc[previous_years].mean() if previous_years else np.nan
-        row["league_teams"] = league_size.loc[previous_years[-1]] if previous_years else np.nan
 
         coach = team.get("start_coachID") if coach_mode == "known" else None
         row["start_coach_source"] = "missing" if pd.isna(coach) else "known"
@@ -153,3 +147,26 @@ def build_dataset(seasons: pd.DataFrame, history: CoachHistory, label: str,
     """Features + label for every historical team-season of the league."""
     rows = seasons[["year", "lgID", "tmID", "franchID", "name", "start_coachID", LABEL_COLUMNS[label]]]
     return build_features(seasons, rows, history, label, coach_mode)
+
+
+def add_coach_team_features(
+    dataset: pd.DataFrame, seasons: pd.DataFrame, coaches: pd.DataFrame,
+) -> pd.DataFrame:
+    """Add regular-season experience and wins of the starter with this franchise."""
+    team_season_key = ["year", "lgID", "tmID"]
+    stints = coaches[team_season_key + ["coachID", "g", "w"]].merge(
+        seasons[team_season_key + ["franchID"]], on=team_season_key, validate="many_to_one",
+    )
+    by_coach_team = dict(tuple(stints.groupby(["lgID", "franchID", "coachID"])))
+    games, win_rates = [], []
+    for row in dataset.itertuples(index=False):
+        if pd.isna(row.start_coachID):
+            games.append(np.nan)
+            win_rates.append(np.nan)
+            continue
+        career = by_coach_team.get((row.lgID, row.franchID, row.start_coachID))
+        prior = career.loc[career["year"].lt(row.year)] if career is not None else stints.iloc[:0]
+        games.append(prior["g"].sum(min_count=1) if not prior.empty else 0)
+        recorded = prior.loc[prior["g"].gt(0) & prior["w"].notna()]
+        win_rates.append(recorded["w"].sum() / recorded["g"].sum() if not recorded.empty else np.nan)
+    return dataset.assign(coach_team_games=games, coach_team_win_rate=win_rates)
