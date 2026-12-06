@@ -12,11 +12,11 @@ simulate a prediction). By default it is the season after the last one with
 results. Seasons >= target are never used for training, tuning or evaluation.
 
 Usage:
-    python predict_coach_changes.py                          # full run, predicts the next season
-    python predict_coach_changes.py --predict-year 2012      # any season
-    python predict_coach_changes.py --predict-year 2012 --predict-only   # fast: no backtest/report
-    python predict_coach_changes.py --start-coaches coaches.csv          # tmID,coachID starting the season
-    python predict_coach_changes.py --label turnover --no-final
+    python -m coach_change.predict_coach_changes                          # full run, predicts the next season
+    python -m coach_change.predict_coach_changes --predict-year 2012      # any season
+    python -m coach_change.predict_coach_changes --predict-year 2012 --predict-only   # fast: no backtest/report
+    python -m coach_change.predict_coach_changes --start-coaches coaches.csv          # tmID,coachID starting the season
+    python -m coach_change.predict_coach_changes --label turnover --no-final
 """
 
 from __future__ import annotations
@@ -183,7 +183,7 @@ def main():
     if gap:
         print(f"WARNING: no results for season(s) {gap}. Features use {earlier[-1]} as the 'previous season'.")
 
-    out_root = ROOT / "outputs" / "coach_change" / args.label
+    out_root = ROOT / "coach_change" / "outputs" / args.label
     if args.compare_coach_modes:
         out = args.output_dir or out_root / "coach_modes" / str(year)
         out.mkdir(parents=True, exist_ok=True)
@@ -195,7 +195,7 @@ def main():
     if mode == "auto":
         mode = "known" if rows["start_coachID"].notna().any() else "unknown"
     out = args.output_dir or out_root / mode
-    figs = args.figures_dir or ROOT / "plots" / "coach_change" / args.label / mode
+    figs = args.figures_dir or ROOT / "coach_change" / "plots" / args.label / mode
     out.mkdir(parents=True, exist_ok=True)
     print(f"Starting-coach scenario: {mode}", flush=True)
     dataset = build_dataset(past, history, args.label, mode)
