@@ -140,14 +140,19 @@ def plot_per_season(per_season: pd.DataFrame, path: Path, metric="top_k_f1"):
 
 
 def plot_calibration(pred: pd.DataFrame, path: Path):
-    fig, ax = plt.subplots(figsize=(4.6, 4.2))
-    ax.plot([0, 1], [0, 1], color=GRID, linewidth=1)
-    for key in MODELS:
-        frame = pred.loc[pred["model"].eq(key)]
-        true, predicted = calibration_curve(frame["target"].astype(int), frame["score"], n_bins=8, strategy="quantile")
-        ax.plot(predicted, true, "o-", color=COLORS[key], label=LABELS[key], markersize=5)
-    ax.set(xlabel="Mean predicted probability", ylabel="Observed change rate", title="Calibration (pooled test seasons)")
-    ax.legend(loc="upper left")
+    columns = [("score", "Raw model scores")]
+    if "prob" in pred and pred.loc[pred["model"].isin(MODELS), "prob"].notna().all():
+        columns.append(("prob", "After Platt calibration"))
+    fig, axes = plt.subplots(1, len(columns), figsize=(4.6 * len(columns), 4.2), sharey=True, squeeze=False)
+    for ax, (column, title) in zip(axes[0], columns):
+        ax.plot([0, 1], [0, 1], color=GRID, linewidth=1)
+        for key in MODELS:
+            frame = pred.loc[pred["model"].eq(key)]
+            true, predicted = calibration_curve(frame["target"].astype(int), frame[column], n_bins=8, strategy="quantile")
+            ax.plot(predicted, true, "o-", color=COLORS[key], label=LABELS[key], markersize=5)
+        ax.set(xlabel="Mean predicted probability", title=f"{title} (pooled test seasons)", xlim=(0, 1), ylim=(0, 1))
+    axes[0, 0].set_ylabel("Observed change rate")
+    axes[0, 0].legend(loc="upper left")
     _save(fig, path)
 
 
@@ -155,7 +160,7 @@ def plot_rules(pooled: pd.DataFrame, path: Path):
     keys = [k for k in MODELS if k in pooled["model"].values]
     fig, ax = plt.subplots(figsize=(7, 3))
     width = 0.8 / len(RULES)
-    shades = ["#257de0", "#84b9f3", "#007f78", "#cce3fd"]
+    shades = ["#257de0", "#84b9f3", "#007f78", "#cce3fd", "#f47230"]
     for i, rule in enumerate(RULES):
         values = pooled.set_index("model").loc[keys, f"{rule}_f1"]
         ax.bar(np.arange(len(keys)) + (i - (len(RULES) - 1) / 2) * width, values,

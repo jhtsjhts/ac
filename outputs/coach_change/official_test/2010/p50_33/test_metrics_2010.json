@@ -1,0 +1,15 @@
+﻿{
+    "year":  2010,
+    "model":  "gradient_boosting",
+    "rule":  "p50",
+    "decision_threshold":  0.5,
+    "teams":  30,
+    "true_positives":  2,
+    "false_positives":  7,
+    "false_negatives":  0,
+    "true_negatives":  21,
+    "precision":  0.22222222222222221,
+    "recall":  1,
+    "f1":  0.36363636363636365,
+    "actuals_source":  "https://records.nhl.com/site/api/franchise-detail"
+}

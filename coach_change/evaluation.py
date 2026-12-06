@@ -5,9 +5,13 @@ For every test season T:
   2. hyper-parameters are tuned on the *last `inner_seasons` training seasons*,
      each one predicted by a model trained on the seasons before it (an inner
      walk-forward, so tuning never sees the future either);
-  3. a decision threshold is learned on those same inner out-of-fold predictions;
+  3. decision thresholds and a Platt calibration are learned on those same
+     inner out-of-fold predictions;
   4. the model is refitted on all training rows and predicts season T.
 Season T is never used before step 4.
+
+`score` is the raw model output (used to rank teams); `prob` is the calibrated
+probability. Calibration is monotone, so it never changes the ranking.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from scipy.stats import friedmanchisquare
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (average_precision_score, brier_score_loss, f1_score, fbeta_score,
                              precision_recall_curve, precision_score, recall_score, roc_auc_score)
 
@@ -25,7 +30,8 @@ RULES = {
     "top_k": "the k riskiest teams, k = recent historical rate x number of teams",
     "threshold_f1": "probability >= threshold that maximised F1 in the inner validation seasons",
     "threshold_f05": "probability >= threshold that maximised F0.5 in the inner validation seasons",
-    "p50": "probability >= 0.5",
+    "p50": "raw (uncalibrated) model score >= 0.5",
+    "expected_count": "the n riskiest teams, n = sum of the calibrated probabilities of the season",
 }
 THRESHOLD_COLUMNS = {"threshold_f1": "threshold", "threshold_f05": "threshold_f05_value"}
 DECISION_METRICS = ("precision", "recall", "f1", "f0.5", "predicted", "tp", "fp", "fn")
@@ -46,6 +52,33 @@ def best_threshold(y: np.ndarray, p: np.ndarray, beta: float) -> float:
 def expected_k(train: pd.DataFrame, n_teams: int, seasons: int = 10) -> int:
     recent = train.loc[train["year"].isin(sorted(train["year"].unique())[-seasons:])]
     return max(1, int(round(recent["target"].mean() * n_teams)))
+
+
+def _logit(p: np.ndarray) -> np.ndarray:
+    p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p))
+
+
+def fit_platt(y: np.ndarray, p: np.ndarray) -> tuple[float, float]:
+    """Platt scaling on the logit of the raw score: P(change) = sigmoid(slope * logit(score) + intercept).
+
+    Returns (slope, intercept). A non-positive slope would invert the ranking, so in that
+    case the calibrated probability is the constant base rate (slope 0).
+    """
+    y = np.asarray(y, dtype=int)
+    if not 0 < y.sum() < len(y):
+        rate = float(np.clip(y.mean(), 1e-6, 1 - 1e-6))
+        return 0.0, float(np.log(rate / (1 - rate)))
+    model = LogisticRegression(C=1e4, max_iter=1000).fit(_logit(p).reshape(-1, 1), y)
+    slope, intercept = float(model.coef_[0, 0]), float(model.intercept_[0])
+    if slope <= 0:
+        rate = float(y.mean())
+        return 0.0, float(np.log(rate / (1 - rate)))
+    return slope, intercept
+
+
+def apply_platt(score: np.ndarray, slope: float, intercept: float) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-(slope * _logit(score) + intercept)))
 
 
 def _inner_oof(spec, params, train, val_years, features) -> np.ndarray:
@@ -75,13 +108,16 @@ def fit_season(dataset, model_key, year, features, first_train_year=1967, inner_
     # Highest inner AP; ties -> better Brier; then first (simplest) grid entry.
     best_ap, _, params, oof = max(tuning, key=lambda item: (round(item[0], 6), item[1]))
     model = spec.build(params).fit(train[features], train["target"].astype(int))
+    slope, intercept = fit_platt(val_y, oof)
     out = test[["year", "tmID", "name", "target"]].copy()
     out["model"] = model_key
     out["score"] = predict_scores(model, test, features)
+    out["prob"] = apply_platt(out["score"].to_numpy(), slope, intercept)
     info = {
         "model": model_key, "year": int(year), "params": describe(params), "inner_ap": best_ap,
         "threshold": best_threshold(val_y, oof, beta=1),
         "threshold_f05_value": best_threshold(val_y, oof, beta=0.5),
+        "calibration_slope": slope, "calibration_intercept": intercept,
         "k": expected_k(train, len(test)),
         "train_first": int(train["year"].min()), "train_last": int(train["year"].max()),
         "train_rows": len(train), "train_positive_rate": float(train["target"].mean()),
@@ -99,8 +135,12 @@ def apply_rules(pred: pd.DataFrame, info: pd.DataFrame) -> pd.DataFrame:
         decision = (pred["score"] >= threshold).astype(int)
         pred[rule] = decision.where(threshold.notna(), other=pred["top_k"])
     pred["p50"] = (pred["score"] >= 0.5).astype(int)
+    if "prob" not in pred:
+        pred["prob"] = np.nan
+    expected = pred.groupby(["model", "year"])["prob"].transform("sum").round().clip(lower=1)
+    pred["expected_count"] = (rank <= expected).astype(int).where(pred["prob"].notna(), other=pred["top_k"])
     baseline = pred["model"].isin(BASELINES)
-    pred.loc[baseline, "p50"] = pred.loc[baseline, "top_k"]
+    pred.loc[baseline, ["p50", "expected_count"]] = pred.loc[baseline, ["top_k", "top_k"]].to_numpy()
     pred.loc[pred["model"].eq("no_change"), list(RULES)] = 0
     return pred
 
@@ -120,10 +160,11 @@ def walk_forward(dataset, test_years, features, models=None, first_train_year=19
         test = dataset.loc[dataset["year"].eq(year)]
         for key, (_, scorer) in BASELINES.items():
             out = test[["year", "tmID", "name", "target"]].copy()
-            out["model"], out["score"] = key, scorer(test)
+            out["model"], out["score"], out["prob"] = key, scorer(test), np.nan
             predictions.append(out)
             infos.append({"model": key, "year": int(year), "params": "-", "threshold": np.nan,
-                          "threshold_f05_value": np.nan, "k": expected_k(train, len(test))})
+                          "threshold_f05_value": np.nan, "calibration_slope": np.nan,
+                          "calibration_intercept": np.nan, "k": expected_k(train, len(test))})
     info = pd.DataFrame(infos)
     pred = apply_rules(pd.concat(predictions, ignore_index=True), info)
     # Rank-based rules use the whole season; metrics only use rows whose label is known.
@@ -139,6 +180,9 @@ def score_block(frame: pd.DataFrame, probabilistic: bool) -> dict:
         "average_precision": average_precision_score(y, s) if y.any() else np.nan,
         "roc_auc": roc_auc_score(y, s) if 0 < y.sum() < len(y) else np.nan,
         "brier": brier_score_loss(y, s) if probabilistic else np.nan,
+        "brier_calibrated": (brier_score_loss(y, frame["prob"].to_numpy())
+                             if probabilistic and "prob" in frame and frame["prob"].notna().all() else np.nan),
+        "mean_probability": frame["prob"].mean() if probabilistic and "prob" in frame else np.nan,
     }
     for rule in RULES:
         p = frame[rule].to_numpy()
@@ -179,13 +223,78 @@ def decision_metrics(pooled: pd.DataFrame) -> pd.DataFrame:
 
 
 def select_decision(decisions: pd.DataFrame, metric: str, rule: str = "auto") -> pd.Series:
+    """Best (model, rule) pair by `metric`; `rule` other than 'auto' restricts the candidates."""
     eligible = decisions.loc[decisions["model"].isin(MODELS)]
     if rule != "auto":
         eligible = eligible.loc[eligible["rule"].eq(rule)]
-    else:
-        eligible = eligible.loc[eligible["rule"].ne("p50")]
     return eligible.sort_values([metric, "precision", "average_precision"], ascending=False,
                                 kind="stable").iloc[0]
+
+
+def nested_selection(pred: pd.DataFrame, metric: str = "f1", rule: str = "auto",
+                     burn_in: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Honest estimate of the *whole* procedure 'pick the best model and rule, then predict'.
+
+    For every validation season T (after `burn_in` seasons) the pair is chosen with the
+    pooled results of the validation seasons before T only, and then applied to T. These
+    earlier predictions were themselves made without seeing T, so T is never used to choose.
+    Returns the choice per season and the rows of the chosen decisions.
+    """
+    years = sorted(pred["year"].unique())
+    choices, rows = [], []
+    for i in range(burn_in, len(years)):
+        year = years[i]
+        history = pred.loc[pred["year"].isin(years[:i])]
+        choice = select_decision(decision_metrics(pooled_metrics(history)), metric, rule)
+        season = pred.loc[pred["model"].eq(choice["model"]) & pred["year"].eq(year)]
+        choices.append({"year": int(year), "model": choice["model"], "rule": choice["rule"],
+                        f"history_{metric}": float(choice[metric]), "history_seasons": i})
+        rows.append(season[["year", "tmID", "model", "target", "score"]].assign(
+            rule=choice["rule"], decision=season[choice["rule"]].to_numpy()))
+    return pd.DataFrame(choices), pd.concat(rows, ignore_index=True)
+
+
+def nested_summary(pred: pd.DataFrame, nested_rows: pd.DataFrame, fixed: pd.Series,
+                   reps: int = 1000, seed: int = 11) -> pd.DataFrame:
+    """Nested procedure vs. the fixed in-hindsight choice vs. the worst-teams baseline, same seasons.
+
+    F1 intervals resample whole seasons; differences are paired (same seasons drawn).
+    """
+    years = sorted(nested_rows["year"].unique())
+    fixed_rows = pred.loc[pred["model"].eq(fixed["model"]) & pred["year"].isin(years)]
+    worst_rows = pred.loc[pred["model"].eq("worst_teams") & pred["year"].isin(years)]
+    variants = {
+        "nested_selection": nested_rows.assign(d=nested_rows["decision"]),
+        f"fixed_{fixed['model']}_{fixed['rule']}": fixed_rows.assign(d=fixed_rows[fixed["rule"]]),
+        "worst_teams_top_k": worst_rows.assign(d=worst_rows["top_k"]),
+    }
+    by_year = {name: {y: (g["target"].astype(int).to_numpy(), g["d"].to_numpy())
+                      for y, g in frame.groupby("year")} for name, frame in variants.items()}
+
+    def f1(name, draw):
+        y = np.concatenate([by_year[name][d][0] for d in draw])
+        p = np.concatenate([by_year[name][d][1] for d in draw])
+        denominator = p.sum() + y.sum()
+        return 2 * np.sum((p == 1) & (y == 1)) / denominator if denominator else 0.0
+
+    rng = np.random.default_rng(seed)
+    draws = [rng.choice(years, size=len(years), replace=True) for _ in range(reps)]
+    boot = {name: np.array([f1(name, d) for d in draws]) for name in variants}
+    rows = []
+    for name, frame in variants.items():
+        y, p = frame["target"].astype(int).to_numpy(), frame["d"].to_numpy()
+        diff = boot["nested_selection"] - boot[name]
+        rows.append({
+            "variant": name, "seasons": f"{years[0]}-{years[-1]}", "n_seasons": len(years),
+            "predicted": int(p.sum()), "tp": int(((p == 1) & (y == 1)).sum()), "positives": int(y.sum()),
+            "precision": precision_score(y, p, zero_division=0), "recall": recall_score(y, p, zero_division=0),
+            "f1": f1_score(y, p, zero_division=0),
+            "f1_ci_low": float(np.percentile(boot[name], 2.5)), "f1_ci_high": float(np.percentile(boot[name], 97.5)),
+            "nested_minus_this": float(f1_score(nested_rows["target"].astype(int), nested_rows["decision"],
+                                                zero_division=0) - f1_score(y, p, zero_division=0)),
+            "diff_ci_low": float(np.percentile(diff, 2.5)), "diff_ci_high": float(np.percentile(diff, 97.5)),
+        })
+    return pd.DataFrame(rows)
 
 
 def _metric(y: np.ndarray, s: np.ndarray, decisions: dict, metric: str) -> float:

@@ -1,4 +1,25 @@
 .venv/
 __pycache__/
 *.py[cod]
-outputs/
+
+# Generated outputs are local, except the results referenced in the documentation.
+outputs/**
+!outputs/**/
+!outputs/coach_change/in_season/known/*.csv
+!outputs/coach_change/in_season/known/*.json
+!outputs/coach_change/in_season/known/report.md
+!outputs/coach_change/official_test/2010/p50_33/*.csv
+!outputs/coach_change/official_test/2010/p50_33/*.json
+!outputs/coach_change/turnover/report.md
+!outputs/coach_change/turnover/comparison.csv
+!outputs/coach_change/in_season/coach_team_experiment/comparison.csv
+!outputs/coach_change/in_season/coach_team_experiment/paired_intervals.csv
+!outputs/coach_change/in_season/comparison_33/best_by_model.csv
+!outputs/coach_change/in_season/comparison_33/comparison.csv
+!outputs/coach_change/in_season/comparison_33/paired_intervals.csv
+!outputs/coach_change/in_season/comparison_33/per_season.csv
+!outputs/coach_change/in_season/k_window_analysis/*.csv
+!outputs/coach_change/in_season/no_league/comparison.csv
+!outputs/coach_change/in_season/no_league/per_season.csv
+outputs/**/*.joblib
+outputs/**/dataset.csv

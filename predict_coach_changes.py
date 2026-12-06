@@ -36,8 +36,9 @@ from coach_change import report as rp
 from coach_change.data import (LABEL_COLUMNS, LABELS, ROOT, clean_coaches, coach_seasons,
                                load_raw, starting_coach_ids, team_seasons)
 from coach_change.evaluation import (RULES, apply_rules, bootstrap_ci, decision_metrics, fit_season,
-                                     friedman, paired_bootstrap, per_season_metrics,
-                                     permutation_importance, pooled_metrics, select_decision, walk_forward)
+                                     friedman, nested_selection, nested_summary, paired_bootstrap,
+                                     per_season_metrics, permutation_importance, pooled_metrics,
+                                     select_decision, walk_forward)
 from coach_change.features import (COACH_FEATURES, COACH_MODES, FEATURE_GROUPS, FEATURES, CoachHistory,
                                    build_dataset, build_features)
 from coach_change.models import BASELINES, MODELS
@@ -147,9 +148,11 @@ def main():
     parser.add_argument("--compare-coach-modes", action="store_true",
                         help="compare known and unknown starting coaches on the same historical seasons")
     parser.add_argument("--rule", choices=["auto", *RULES], default="auto",
-                        help="auto selects on historical validation, or uses top_k with --predict-only")
+                        help="auto selects among all rules on historical validation, or uses top_k with --predict-only")
     parser.add_argument("--selection-metric", choices=["f1", "f0.5"], default="f1",
                         help="metric used to select the model and rule in the full backtest")
+    parser.add_argument("--nested-burn-in", type=int, default=5,
+                        help="validation seasons used before the first nested-selection season")
     parser.add_argument("--no-final", action="store_true", help="skip the target-season prediction")
     parser.add_argument("--skip-ablation", action="store_true")
     parser.add_argument("--bootstrap", type=int, default=1000)
@@ -225,6 +228,15 @@ def main():
     seasonal.to_csv(out / "per_season.csv", index=False)
     print(f"[{time.time() - start:5.0f}s] backtest done")
 
+    nested = None
+    if len(test_years) > args.nested_burn_in:
+        nested_choices, nested_rows = nested_selection(pred, args.selection_metric, args.rule, args.nested_burn_in)
+        nested = (nested_choices, nested_summary(pred, nested_rows, selection, reps=args.bootstrap))
+        nested_choices.to_csv(out / "nested_selection.csv", index=False)
+        nested[1].to_csv(out / "nested_summary.csv", index=False)
+        print(nested[1][["variant", "predicted", "tp", "precision", "recall", "f1", "f1_ci_low", "f1_ci_high"]]
+              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+
     # 3. statistics ---------------------------------------------------------------------
     ci = bootstrap_ci(pred, reps=args.bootstrap)
     ci.to_csv(out / "bootstrap_ci.csv", index=False)
@@ -267,9 +279,10 @@ def main():
                                selection["model"], selection["rule"], mode, out, gap, actual)
 
     write_report(out, figs, args, test_years, pooled, decisions, ci, paired, fried, importance,
-                 ablation, info, seasonal, best_ap, selection, mode, final)
+                 ablation, info, seasonal, best_ap, selection, mode, final, nested)
     print(f"[{time.time() - start:5.0f}s] report: {out / 'report.md'}")
-    cols = ["model", "average_precision", "roc_auc", "brier", "top_k_f1", "threshold_f1_f1", "p50_f1"]
+    cols = ["model", "average_precision", "roc_auc", "brier", "brier_calibrated", "top_k_f1", "threshold_f1_f1",
+            "p50_f1", "expected_count_f1"]
     print(pooled[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
 
@@ -283,6 +296,7 @@ def predict_target(args, seasons, rows, history, dataset, year, best, rule, mode
     for key in keys:
         scores, fold, model = fit_season(full, key, year, FEATURES, args.first_train_season, args.inner_seasons)
         final[f"p_{key}"] = scores["score"].to_numpy()
+        final[f"prob_{key}"] = scores["prob"].to_numpy()
         if key == best:
             selected_fold = fold
             selected_flags = apply_rules(scores, pd.DataFrame([fold]))[rule].to_numpy()
@@ -298,6 +312,7 @@ def predict_target(args, seasons, rows, history, dataset, year, best, rule, mode
     summary = {"year": year, "model": best, "rule": rule, "coach_mode": mode, "seasons_without_data": gap,
                "start_coaches_assumed": int(final["start_coach_assumed"].sum()),
                "start_coaches_missing": int(final["start_coach_source"].eq("missing").sum()),
+               "expected_changes": float(final[f"prob_{best}"].sum()),
                **{k: v for k, v in selected_fold.items() if k not in ("model", "year")}, "teams": teams}
     if actual is not None:
         summary["actual_changes"] = final.loc[final["actual_change"].eq(1), "tmID"].tolist()
@@ -308,6 +323,7 @@ def predict_target(args, seasons, rows, history, dataset, year, best, rule, mode
     print(f"\n{MODELS[best].label}, rule '{rule}', trained on "
           f"{selected_fold['train_first']}-{selected_fold['train_last']}. "
           f"Teams predicted to change coach in {year}: {teams}")
+    print(f"  Expected number of changes (sum of calibrated probabilities): {summary['expected_changes']:.1f}")
     if summary["start_coaches_assumed"]:
         print(f"  Used the previous final coach for {summary['start_coaches_assumed']} teams.")
     if summary["start_coaches_missing"]:
@@ -320,7 +336,7 @@ def predict_target(args, seasons, rows, history, dataset, year, best, rule, mode
 
 
 def write_report(out, figs, args, test_years, pooled, decisions, ci, paired, fried, importance,
-                 ablation, info, seasonal, best_ap, selection, mode, final):
+                 ablation, info, seasonal, best_ap, selection, mode, final, nested=None):
     rel = lambda p: Path(os.path.relpath(p, out)).as_posix()
     labels = {**{k: v.label for k, v in MODELS.items()}, **{k: v[0] for k, v in BASELINES.items()}}
     show = pooled.assign(model=pooled["model"].map(labels))
@@ -335,8 +351,14 @@ def write_report(out, figs, args, test_years, pooled, decisions, ci, paired, fri
         "## Pooled test metrics", "",
         rp.table(show[["model", "average_precision", "roc_auc", "brier", "top_k_precision", "top_k_recall", "top_k_f1",
                        "threshold_f1_precision", "threshold_f1_recall", "threshold_f1_f1", "p50_f1", "p50_predicted"]]), "",
+        "## Calibration", "",
+        "Raw scores are inflated by class weighting. A Platt calibration fitted on the inner validation "
+        "predictions of each fold maps them to probabilities (the ranking is unchanged).", "",
+        rp.table(show.loc[show["brier_calibrated"].notna(),
+                          ["model", "positives", "mean_probability", "brier", "brier_calibrated"]].assign(
+            observed_rate=lambda f: f["positives"] / pooled["n"].iloc[0]).drop(columns="positives")), "",
         "## Decision rules", "",
-        rp.table(decisions[["model", "rule", "precision", "recall", "f1", "f0.5", "tp", "fp", "fn"]]), "",
+        rp.table(decisions[["model", "rule", "precision", "recall", "f1", "f0.5", "predicted", "tp", "fp", "fn"]]), "",
         "## 95% bootstrap intervals (resampling seasons)", "",
     ]
     rows = []
@@ -369,6 +391,16 @@ def write_report(out, figs, args, test_years, pooled, decisions, ci, paired, fri
         merged = pooled.loc[pooled["model"].isin(MODELS), ["model", "average_precision", "roc_auc", "top_k_f1"]].merge(
             ablation[["model", "average_precision", "roc_auc", "top_k_f1"]], on="model", suffixes=("_all", "_no_coach"))
         lines += ["## Ablation: without coach features", "", rp.table(merged.assign(model=merged["model"].map(labels))), ""]
+    if nested is not None:
+        choices, summary = nested
+        counts = choices.groupby(["model", "rule"]).size().rename("seasons").reset_index()
+        lines += ["## Nested selection (unbiased estimate of the selection procedure)", "",
+                  f"For each season from {choices['year'].min()} on, the model and rule were chosen by "
+                  f"{args.selection_metric} using only the validation seasons before it, then applied to that season. "
+                  f"The best pair in hindsight ({labels[selection['model']]}, {selection['rule']}) and the "
+                  "worst-teams baseline are scored on the same seasons. Differences are nested minus the row.", "",
+                  rp.table(summary.drop(columns=["seasons"])), "",
+                  "Pairs chosen:", "", rp.table(counts.assign(model=counts["model"].map(labels))), ""]
     if final is not None:
         year = int(final["year"].iloc[0])
         lines += [f"## Final prediction for {year}", "",

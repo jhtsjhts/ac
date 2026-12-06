@@ -49,7 +49,7 @@ Não usamos nada dos jogos da época *t*. As estatísticas da equipa são calcul
 | **Organização** | 5 | Mudança a meio da época anterior, n.º de mudanças nas últimas 3 e 5 épocas, n.º de treinadores diferentes nas últimas 5 épocas, treinador novo contratado no verão |
 | **Treinador que inicia a época** | 11 | Épocas seguidas na equipa, interino promovido a efetivo, épocas e jogos na carreira, % de pontos e % de vitórias em playoffs na carreira, n.º de equipas treinadas, n.º e taxa de despedimentos anteriores a meio da época, prémios, ex-jogador |
 
-Duas variáveis da liga (taxa de mudanças nas cinco épocas anteriores e número de equipas) foram testadas e retiradas, porque não melhoravam a lista prevista (secção 5.4).
+Duas variáveis da liga (taxa de mudanças nas cinco épocas anteriores e número de equipas) foram testadas e retiradas, porque não melhoravam a lista prevista (secção 5.5).
 
 ### 2.3 Análise exploratória
 
@@ -97,7 +97,7 @@ Os dados são temporais, por isso uma divisão aleatória entre treino e teste u
 
 1. O treino usa as épocas de 1967 a *T* − 1.
 2. Os hiperparâmetros são escolhidos numa **validação interna também temporal**. Cada uma das 5 últimas épocas de treino é prevista por um modelo treinado nas épocas anteriores a ela, e escolhe-se a combinação com maior *Average Precision*.
-3. Nessas mesmas previsões internas aprendem-se os limiares de decisão.
+3. Nessas mesmas previsões internas aprendem-se os limiares de decisão e uma **calibração de Platt** das probabilidades (secção 4.3).
 4. O modelo é reajustado com todas as épocas até *T* − 1 e prevê a época *T*.
 
 A época *T* não é usada em nenhuma decisão anterior à sua previsão. No total obtêm-se **522 previsões fora da amostra**, com **89 mudanças** (taxa de 17,0 %).
@@ -113,14 +113,17 @@ A época *T* não é usada em nenhuma decisão anterior à sua previsão. No tot
 
 ### 4.3 Da probabilidade à lista de equipas
 
-O modelo produz um risco por equipa, que é convertido numa lista por uma de quatro regras:
+Com `class_weight="balanced"`, o risco bruto dos modelos fica inflacionado. Por isso, em cada divisão temporal, ajusta-se nas previsões da validação interna uma **calibração de Platt**: probabilidade = sigmoide(*a* · logit(risco) + *b*). A transformação é monótona e não altera a ordem das equipas; apenas torna os valores interpretáveis como probabilidades.
+
+O risco de cada equipa é convertido numa lista por uma de cinco regras:
 
 | Regra | Definição |
 |---|---|
 | `top_k` | As *k* equipas de maior risco, com *k* = taxa de mudanças das últimas 10 épocas × n.º de equipas (4 a 6 por época) |
 | `threshold_f1` | Risco ≥ limiar que maximizou o F1 na validação interna |
 | `threshold_f05` | Risco ≥ limiar que maximizou o F0,5 (mais peso à precisão) na validação interna |
-| `p50` | Risco ≥ 0,50 |
+| `p50` | Risco bruto ≥ 0,50 |
+| `expected_count` | As *n* equipas de maior risco, com *n* = soma das probabilidades calibradas da época (n.º de mudanças esperado pelo modelo) |
 
 ### 4.4 Análise estatística
 
@@ -132,20 +135,22 @@ Com tão poucas mudanças por época, é preciso verificar se as diferenças ent
 
 A importância das variáveis foi medida por **permutação fora da amostra**: em cada época de validação baralha-se uma variável, ou um grupo inteiro, e mede-se a descida da AP. Fizemos também uma **ablação**, que repete toda a validação sem as variáveis do treinador.
 
+Por fim, como a configuração final é a melhor de 20 pares modelo–regra, estimámos o seu desempenho sem viés de seleção com uma **seleção aninhada**: em cada época *T* a partir de 1995, o par é escolhido apenas com as épocas de validação anteriores a *T* e aplicado a *T* (secção 5.3).
+
 ## 5. Resultados na validação (1990–2009)
 
 ### 5.1 Comparação dos quatro modelos
 
 Para comparar os modelos de forma justa, usamos a AP, que não depende de nenhuma regra, e o F1 com `top_k`, em que todos os modelos assinalam o mesmo número de equipas.
 
-| Modelo | AP | ROC AUC | Brier | F1 (`top_k`) | Acertos / alertas |
-|---|---|---|---|---|---|
-| Regressão Logística | 0,234 | 0,595 | 0,228 | 0,197 | 18 / 94 |
-| Random Forest | 0,251 | 0,606 | 0,172 | 0,295 | 27 / 94 |
-| **Gradient Boosting** | **0,315** | **0,631** | 0,187 | **0,328** | **30 / 94** |
-| SVM (RBF) | 0,270 | 0,589 | **0,140** | 0,262 | 24 / 94 |
-| Baseline "piores equipas" | 0,222 | 0,578 | – | 0,262 | 24 / 94 |
-| Baseline "ninguém muda" | 0,170 | 0,500 | – | 0 | 0 / 0 |
+| Modelo | AP | ROC AUC | Brier bruto | Brier calibrado | F1 (`top_k`) | Acertos / alertas |
+|---|---|---|---|---|---|---|
+| Regressão Logística | 0,234 | 0,595 | 0,228 | 0,140 | 0,197 | 18 / 94 |
+| Random Forest | 0,251 | 0,606 | 0,172 | 0,140 | 0,295 | 27 / 94 |
+| **Gradient Boosting** | **0,315** | **0,631** | 0,187 | **0,137** | **0,328** | **30 / 94** |
+| SVM (RBF) | 0,270 | 0,589 | 0,140 | 0,140 | 0,262 | 24 / 94 |
+| Baseline "piores equipas" | 0,222 | 0,578 | – | – | 0,262 | 24 / 94 |
+| Baseline "ninguém muda" | 0,170 | 0,500 | – | – | 0 | 0 / 0 |
 
 Intervalos de confiança de 95 % para o Gradient Boosting: AP [0,222; 0,411], ROC AUC [0,541; 0,723], F1 (`top_k`) [0,223; 0,415].
 
@@ -172,26 +177,39 @@ O teste de Friedman sobre a AP por época dá χ² = 8,50 e p = 0,075. Os ranks 
 
 ### 5.2 Escolha da regra de decisão
 
-Comparámos as quatro regras em todos os modelos. A melhor combinação por F1 agregado foi **Gradient Boosting com `p50`**:
+Comparámos as cinco regras em todos os modelos. A melhor combinação por F1 agregado foi **Gradient Boosting com `p50`**:
 
 | Gradient Boosting | Alertas | Acertos | Falsos positivos | Precisão | Recall | F1 |
 |---|---|---|---|---|---|---|
 | **`p50`** | 134 | 38 | 96 | 28,4 % | 42,7 % | **0,341** |
 | `threshold_f1` | 181 | 45 | 136 | 24,9 % | 50,6 % | 0,333 |
+| `expected_count` | 91 | 30 | 61 | 33,0 % | 33,7 % | 0,333 |
 | `top_k` | 94 | 30 | 64 | 31,9 % | 33,7 % | 0,328 |
 | `threshold_f05` | 38 | 13 | 25 | 34,2 % | 14,6 % | 0,205 |
 
-As três primeiras regras estão praticamente empatadas. A diferença de F1 entre `p50` e `threshold_f1` é de +0,007 [−0,030; 0,048]. Escolhemos `p50` por ter o maior F1 agregado na validação.
+As quatro primeiras regras estão praticamente empatadas. A diferença de F1 entre `p50` e `threshold_f1` é de +0,007 [−0,030; 0,048]. Escolhemos `p50` por ter o maior F1 agregado na validação. Nos outros modelos, a melhor regra foi `threshold_f1` na SVM (F1 0,302), `top_k` no Random Forest (0,295) e `p50` na Regressão Logística (0,285).
 
-O valor 0,50 deve ser lido como a fronteira de decisão de um modelo treinado com classes equilibradas, e **não** como "50 % de probabilidade real". Com `class_weight="balanced"`, as probabilidades ficam inflacionadas: quando o Gradient Boosting atribui ≈ 0,6, a frequência observada de mudanças é de ≈ 0,3 (Figura 6). Só a SVM, calibrada pelo método de Platt, produz probabilidades realistas (Brier 0,140); por isso, com `p50`, nunca assinala nenhuma equipa.
+**Calibração.** Sem calibração, quando o Gradient Boosting atribui ≈ 0,65, a frequência observada de mudanças é de ≈ 0,33 (Figura 6, à esquerda). Depois da calibração de Platt, as curvas ficam próximas da diagonal (Figura 6, à direita): a probabilidade média prevista pelo Gradient Boosting é 0,173 para uma taxa real de 0,170 e o Brier desce de 0,187 para 0,137, abaixo do valor de prever sempre a taxa média (0,141). As probabilidades calibradas nunca ultrapassam ≈ 0,35, ou seja, **nenhuma equipa tem mais de um terço de probabilidade de mudar de treinador** antes de a época começar.
 
-Nos outros modelos, a melhor regra foi `threshold_f1` na SVM (F1 0,302), `top_k` no Random Forest (0,295) e `p50` na Regressão Logística (0,285).
+Por isso, o limiar 0,50 da regra `p50` deve ser lido como uma fronteira na escala bruta do modelo e **não** como "50 % de probabilidade". As regras que dependem dessa escala variam muito entre modelos (com `p50`, a SVM nunca assinala nenhuma equipa); a regra `expected_count`, que usa as probabilidades calibradas, é estável nos quatro modelos (87 a 91 alertas para 89 mudanças).
 
-> **Figura 6** — Curvas de calibração. Ficheiro: `plots/coach_change/in_season/known/calibration.png`
+> **Figura 6** — Curvas de calibração antes e depois da calibração de Platt. Ficheiro: `plots/coach_change/in_season/known/calibration.png`
 >
 > **Figura 7** — F1 de cada modelo com cada regra de decisão. Ficheiro: `plots/coach_change/in_season/known/decision_rules.png`
 
-### 5.3 Importância das variáveis e ablação
+### 5.3 Estimativa sem viés de seleção
+
+O F1 de 0,341 é o máximo de 20 pares modelo–regra avaliados nas mesmas épocas e, por isso, é otimista. Na seleção aninhada, o par de cada época *T* (de 1995 a 2009) é escolhido só com as épocas de validação anteriores a *T*; as épocas de 1990 a 1994 servem apenas de histórico inicial.
+
+| 1995–2009 (14 épocas, 74 mudanças) | Alertas | Acertos | Precisão | Recall | F1 [IC 95 %] |
+|---|---|---|---|---|---|
+| **Seleção aninhada** | 144 | 31 | 21,5 % | 41,9 % | **0,284** [0,212; 0,355] |
+| Gradient Boosting + `p50`, escolhido com todas as épocas | 100 | 28 | 28,0 % | 37,8 % | 0,322 [0,221; 0,422] |
+| Baseline "piores equipas" | 70 | 18 | 25,7 % | 24,3 % | 0,250 [0,163; 0,340] |
+
+O otimismo da seleção é de cerca de 0,04 no F1 (diferença −0,037 [−0,097; 0,021]): o desempenho a esperar em épocas novas é **F1 ≈ 0,28**. A seleção aninhada supera a baseline em +0,034, mas sem significância estatística ([−0,058; 0,120]). Nas primeiras épocas, com pouco histórico, a escolha alterna entre a SVM e o Gradient Boosting; a partir de 2006 é sempre o Gradient Boosting (com `p50` em 2006, 2007 e 2009), o que coincide com a configuração final.
+
+### 5.4 Importância das variáveis e ablação
 
 A importância por permutação do Gradient Boosting está concentrada em dois grupos de variáveis:
 
@@ -224,7 +242,7 @@ Para confirmar o papel das variáveis do treinador, repetimos toda a validação
 
 Sem as variáveis do treinador, todos os modelos descem para o nível da baseline "piores equipas" (AP 0,222). **Saber quem é o treinador que inicia a época é o principal contributo da solução**: o rendimento da equipa no ano anterior, por si só, não chega.
 
-### 5.4 Experiências de seleção
+### 5.5 Experiências de seleção
 
 Todas as experiências desta secção foram decididas com épocas anteriores a 2010/11.
 
@@ -245,23 +263,26 @@ O modelo final é o **Gradient Boosting com `p50`**:
 - hiperparâmetros escolhidos na validação interna de 2005 a 2009: `learning_rate = 0,1`, `max_depth = 2`, `max_iter = 100`;
 - aplicado às 30 equipas da época de teste, com os treinadores iniciais fornecidos.
 
-| Equipa | Treinador inicial | Risco | Mudou? |
-|---|---|---|---|
-| ATL — Atlanta Thrashers | Craig Ramsay | 0,587 | Não |
-| **NYI — New York Islanders** | Scott Gordon | 0,579 | **Sim** (Jack Capuano) |
-| FLO — Florida Panthers | Peter DeBoer | 0,576 | Não |
-| AND — Anaheim Ducks | Randy Carlyle | 0,560 | Não |
-| NAS — Nashville Predators | Barry Trotz | 0,548 | Não |
-| TOR — Toronto Maple Leafs | Ron Wilson | 0,533 | Não |
-| **NJD — New Jersey Devils** | John MacLean | 0,527 | **Sim** (Jacques Lemaire) |
-| CAR — Carolina Hurricanes | Paul Maurice | 0,502 | Não |
-| OTT — Ottawa Senators | Cory Clouston | 0,501 | Não |
+| Equipa | Treinador inicial | Risco bruto | Probabilidade calibrada | Mudou? |
+|---|---|---|---|---|
+| ATL — Atlanta Thrashers | Craig Ramsay | 0,587 | 0,336 | Não |
+| **NYI — New York Islanders** | Scott Gordon | 0,579 | 0,322 | **Sim** (Jack Capuano) |
+| FLO — Florida Panthers | Peter DeBoer | 0,576 | 0,318 | Não |
+| AND — Anaheim Ducks | Randy Carlyle | 0,560 | 0,290 | Não |
+| NAS — Nashville Predators | Barry Trotz | 0,548 | 0,271 | Não |
+| TOR — Toronto Maple Leafs | Ron Wilson | 0,533 | 0,248 | Não |
+| **NJD — New Jersey Devils** | John MacLean | 0,527 | 0,239 | **Sim** (Jacques Lemaire) |
+| CAR — Carolina Hurricanes | Paul Maurice | 0,502 | 0,206 | Não |
+| OTT — Ottawa Senators | Cory Clouston | 0,501 | 0,205 | Não |
 
 Em 2010/11 houve **duas mudanças**, nos New York Islanders e nos New Jersey Devils. O modelo assinalou **9 equipas e acertou as duas**: 2 acertos, 7 falsos positivos e 0 mudanças falhadas, ou seja, **precisão de 22,2 %, recall de 100 % e F1 de 0,364**.
+
+As probabilidades calibradas permitem verificar se este resultado era o esperado. Somando as probabilidades, o modelo previa ≈ 3,6 mudanças nas 30 equipas e ≈ 2,4 entre as 9 assinaladas (precisão esperada ≈ 27 %). Ocorreram 2, todas dentro da lista.
 
 | Lista para 2010/11 | Alertas | Acertos | F1 |
 |---|---|---|---|
 | **Gradient Boosting, `p50`** (modelo final) | 9 | **2** | **0,364** |
+| Gradient Boosting, `expected_count` (n = 4) | 4 | 1 | 0,333 |
 | Gradient Boosting, `top_k` (k = 5) | 5 | 1 | 0,286 |
 | Baseline "piores equipas" (k = 5: EDM, TOR, FLO, CBS, NYI) | 5 | 1 | 0,286 |
 | Escolha aleatória de 9 equipas (valor esperado) | 9 | 0,6 | – |
@@ -277,13 +298,14 @@ Este resultado deve ser lido com cautela:
 
 - **O sinal existe, mas é fraco.** Com ROC AUC ≈ 0,63, o modelo ordena melhor do que o acaso e do que a heurística das piores equipas, mas a maioria dos despedimentos depende de fatores fora dos dados: decisões da direção, lesões, conflitos internos e, sobretudo, o rendimento no início da própria época, que por definição não pode ser usado.
 - **Poucas mudanças por época.** Com ≈ 5 mudanças por época, o F1 de uma época isolada é muito instável, porque uma equipa a mais ou a menos altera-o bastante. As conclusões devem apoiar-se nos resultados agregados e nos intervalos de confiança.
-- **Otimismo na seleção.** O F1 de 0,341 é o melhor de 16 combinações de modelo e regra avaliadas nas mesmas épocas, por isso é ligeiramente otimista. As três melhores regras do Gradient Boosting são estatisticamente equivalentes.
-- **Probabilidades não calibradas.** Exceto na SVM, os riscos servem para ordenar as equipas e não como probabilidades literais. Se fossem necessárias probabilidades realistas, seria preciso calibrá-las dentro da validação temporal.
-- **Dependência do treinador inicial.** A qualidade da previsão depende de conhecer quem inicia a época. Sem essa informação, o F1 cai de forma acentuada (secção 5.4).
+- **Otimismo na seleção.** O F1 de 0,341 é o melhor de 20 pares modelo–regra avaliados nas mesmas épocas. A seleção aninhada estima o desempenho real em F1 ≈ 0,28, e a vantagem no F1 sobre a baseline "piores equipas" não é estatisticamente significativa (secção 5.3).
+- **Calibração com poucos dados.** A calibração é aprendida em 5 épocas (≈ 150 equipas e 25 a 35 mudanças). É fiável no agregado, mas cada probabilidade individual tem incerteza considerável.
+- **Dependência do treinador inicial.** A qualidade da previsão depende de conhecer quem inicia a época. Sem essa informação, o F1 cai de forma acentuada (secção 5.5).
 
 ## 8. Conclusões
 
 1. Os quatro modelos superam a baseline trivial. O **Gradient Boosting** é o melhor a ordenar o risco (AP 0,315, ROC AUC 0,631), significativamente melhor do que a Regressão Logística, o Random Forest e a heurística "piores equipas".
-2. A lista final é formada com a regra `p50`, que teve o maior F1 na validação (0,341). As regras `top_k` e `threshold_f1` obtiveram resultados equivalentes.
-3. O principal fator preditivo é o **perfil do treinador que inicia a época**: antiguidade no clube, historial e contratação recente. O risco é máximo na 3.ª e 4.ª épocas do treinador na equipa, uma relação não linear que favorece os modelos de árvores.
-4. Na época de teste 2010/11, o modelo assinalou 9 equipas e identificou as **duas** mudanças que ocorreram (NYI e NJD), com F1 de 0,364.
+2. A lista final é formada com a regra `p50`, que teve o maior F1 na validação (0,341). As regras `top_k`, `threshold_f1` e `expected_count` obtiveram resultados equivalentes. Descontado o viés de seleção, o F1 esperado em épocas novas é ≈ 0,28.
+3. Depois de calibradas, as probabilidades são realistas (Brier 0,137) e mostram o limite do problema: antes de a época começar, **nenhuma equipa tem mais de ≈ 35 % de probabilidade** de mudar de treinador.
+4. O principal fator preditivo é o **perfil do treinador que inicia a época**: antiguidade no clube, historial e contratação recente. O risco é máximo na 3.ª e 4.ª épocas do treinador na equipa, uma relação não linear que favorece os modelos de árvores.
+5. Na época de teste 2010/11, o modelo assinalou 9 equipas e identificou as **duas** mudanças que ocorreram (NYI e NJD), com F1 de 0,364, em linha com as ≈ 2,4 mudanças que esperava entre essas equipas.

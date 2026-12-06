@@ -162,11 +162,53 @@ piores equipas obteve F1 de **0,226** no mesmo recorte.
 
 **Decisão:** apresentar Gradient Boosting com limiar fixo de 0,50, a
 combinação com maior F1 agregado nas 19 épocas. O `top_k` é uma alternativa
-com menos alertas e maior F1 no recorte mais recente. A configuração para
-apresentar deve usar explicitamente `--rule p50`. A opção automática do
-script atual considera `top_k` e os limiares ajustados.
+com menos alertas e maior F1 no recorte mais recente. A opção automática
+(`--rule auto`) considera agora as cinco regras e, com estes dados, também
+escolhe Gradient Boosting com `p50`.
 
 [Todas as combinações](outputs/coach_change/in_season/comparison_33/comparison.csv) · [Melhor regra por modelo](outputs/coach_change/in_season/comparison_33/best_by_model.csv) · [Resultados por época](outputs/coach_change/in_season/comparison_33/per_season.csv) · [Intervalos das diferenças](outputs/coach_change/in_season/comparison_33/paired_intervals.csv)
+
+## 5. Calibração das probabilidades e regra `expected_count`
+
+Em cada divisão temporal ajustou-se uma calibração de Platt nas previsões
+da validação interna (as cinco épocas anteriores, já usadas para afinar).
+A transformação é monótona, por isso a AP, o ROC AUC e as regras
+`top_k`, `threshold_f1`, `threshold_f05` e `p50` ficaram exatamente iguais.
+
+| Modelo | Brier bruto | Brier calibrado | Probabilidade média |
+|---|---:|---:|---:|
+| Regressão logística | 0,228 | 0,140 | 0,174 |
+| Random Forest | 0,172 | 0,140 | 0,171 |
+| Gradient Boosting | 0,187 | **0,137** | 0,173 |
+| SVM | 0,140 | 0,140 | 0,166 |
+
+A taxa real nas 19 épocas é 0,170 e prever sempre essa taxa dá Brier 0,141.
+Acrescentou-se a regra `expected_count`, que assinala as *n* equipas de
+maior risco, com *n* igual à soma das probabilidades calibradas da época.
+Com o Gradient Boosting obteve F1 de 0,333 (91 alertas, 30 acertos), contra
+0,328 do `top_k` e 0,341 do `p50`.
+
+**Decisão:** manter a calibração em todas as execuções, guardar as
+probabilidades calibradas (`prob_*`) no CSV final e manter `p50` como regra
+apresentada.
+
+## 6. Seleção aninhada
+
+O F1 de 0,341 é o melhor de 20 pares modelo–regra nas mesmas épocas. Para
+estimar o desempenho do procedimento sem viés de seleção, em cada época
+de 1995 a 2009 escolheu-se o par com as épocas de validação anteriores.
+
+| 1995–2009 (14 épocas, 74 mudanças) | Alertas | Acertos | Precisão | Recall | F1 [IC 95%] |
+|---|---:|---:|---:|---:|---:|
+| Seleção aninhada | 144 | 31 | 21,5% | 41,9% | **0,284** [0,212; 0,355] |
+| Gradient Boosting + `p50`, escolhido no fim | 100 | 28 | 28,0% | 37,8% | 0,322 [0,221; 0,422] |
+| Piores equipas da época anterior | 70 | 18 | 25,7% | 24,3% | 0,250 [0,163; 0,340] |
+
+O otimismo da seleção é de cerca de 0,04 no F1. A seleção aninhada fica
++0,034 acima da baseline, com intervalo [−0,058; 0,120]. A partir de 2006 o
+procedimento escolhe sempre o Gradient Boosting.
+
+[Escolha por época](outputs/coach_change/in_season/known/nested_selection.csv) · [Resumo](outputs/coach_change/in_season/known/nested_summary.csv)
 
 ## Época de teste 2010/11
 
@@ -215,6 +257,7 @@ python predict_coach_changes.py --data-dir raw_data --predict-year 2010 --roster
 python -m unittest discover -s tests -v
 ```
 
-Os CSV em `outputs/` são resultados locais de execução e estão excluídos
-do Git. As tabelas deste registo conservam os números principais para o
-relatório.
+Os resultados em `outputs/` são gerados localmente. Só os ficheiros
+referidos neste registo e no `model_explanation.md` estão no Git (ver
+`.gitignore`); os modelos `.joblib` e as matrizes `dataset.csv` não estão,
+porque se regeneram com os comandos indicados.
