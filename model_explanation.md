@@ -215,7 +215,7 @@ The model therefore assumes that recent results are more informative than older 
 
 ## 7. Coaching-change prediction
 
-> **Note:** this section describes the early heuristic in `model.py`. The full machine-learning solution for task (b) — four models, walk-forward evaluation and analysis — is explained in **Parte B** at the end of this document.
+> **Note:** this section describes the early heuristic in `model.py`. The full machine-learning solution for task (b) — four models, walk-forward evaluation and analysis — is explained in **Part B** at the end of this document.
 
 The model compares the first and final coach recorded for each team-season using `coach_at_season()`.
 
@@ -416,638 +416,637 @@ The main value of this implementation is therefore interpretability: every predi
 ---
 ---
 
-# Parte B — Tarefa (b): prever que equipas vão mudar de treinador
+# Part B — Task (b): predicting which teams will change coach
 
-Esta parte explica a solução da tarefa (b): a definição do problema, as variáveis, os **4 modelos** comparados, o protocolo de avaliação, os resultados, a escolha da configuração final e a previsão para a época de teste 2010/11.
+This part explains the solution to task (b): the problem definition, the features, the **4 models** compared, the evaluation protocol, the results, the choice of the final configuration and the prediction for the 2010/11 test season.
 
-## Resumo
+## Summary
 
 | | |
 |---|---|
-| **Objetivo** | Na véspera do primeiro jogo, prever o conjunto de equipas que vão mudar de treinador **durante** a época |
-| **Dados de treino** | Épocas NHL 1967–2009 (938 equipas-época, 20,3 % com mudança) |
-| **Variáveis** | 33 de pré-época: equipa (17), organização (5), treinador que começa a época (11) |
-| **Modelos** | Regressão Logística, Random Forest, Gradient Boosting, SVM (RBF) + 2 baselines |
-| **Validação** | *Walk-forward* em 19 épocas (1990–2009): 522 equipas-época, 89 mudanças |
-| **Configuração final** | **Gradient Boosting + limiar fixo de 0,50** (`--rule p50`), escolhida pelo maior F1 na validação (0,341) |
-| **Estimativa sem viés** | Seleção aninhada (escolher o par só com épocas anteriores): F1 **0,284** em 1995–2009, contra 0,250 da baseline "piores" |
-| **Probabilidades** | Calibradas (Platt) dentro do walk-forward: Brier do GB 0,187 → 0,137; em 2010 o modelo espera 3,6 mudanças |
-| **Teste 2010/11** | 9 equipas assinaladas; as **2** mudanças reais (NYI, NJD) estão entre elas. Precisão 22,2 %, recall 100 %, F1 0,364 |
+| **Goal** | On the day before the first game, predict the set of teams that will change coach **during** the season |
+| **Training data** | NHL seasons 1967–2009 (938 team-seasons, 20.3% with a change) |
+| **Features** | 33 pre-season features: team (17), organisation (5), coach who starts the season (11) |
+| **Models** | Logistic Regression, Random Forest, Gradient Boosting, SVM (RBF) + 2 baselines |
+| **Validation** | *Walk-forward* over 19 seasons (1990–2009): 522 team-seasons, 89 changes |
+| **Final configuration** | **Gradient Boosting + fixed threshold of 0.50** (`--rule p50`), chosen by the highest validation F1 (0.341) |
+| **Unbiased estimate** | Nested selection (choosing the pair with earlier seasons only): F1 **0.284** in 1995–2009, vs. 0.250 for the "worst teams" baseline |
+| **Probabilities** | Calibrated (Platt) inside the walk-forward: GB Brier 0.187 → 0.137; in 2010 the model expects 3.6 changes |
+| **2010/11 test** | 9 teams flagged; the **2** real changes (NYI, NJD) are among them. Precision 22.2%, recall 100%, F1 0.364 |
 
-Código:
+Code:
 
-| Ficheiro | Função |
+| File | Role |
 |---|---|
-| [`predict_coach_changes.py`](predict_coach_changes.py) | Script principal: validação, comparação, relatório, gráficos e previsão final |
-| [`coach_change/data.py`](coach_change/data.py) | Lê as tabelas e constrói uma linha por equipa-época, com o alvo |
-| [`coach_change/features.py`](coach_change/features.py) | Constrói as 33 variáveis de pré-época (só passado) |
-| [`coach_change/models.py`](coach_change/models.py) | Os 4 modelos, as grelhas de hiper-parâmetros e as 2 baselines |
-| [`coach_change/evaluation.py`](coach_change/evaluation.py) | *Walk-forward*, regras de decisão, métricas, bootstrap, Friedman, importância |
-| [`coach_change/report.py`](coach_change/report.py) | Gráficos e tabelas do relatório automático |
-| [`coach_change_experiments.md`](coach_change_experiments.md) | Registo das experiências que levaram à configuração final |
+| [`predict_coach_changes.py`](predict_coach_changes.py) | Main script: validation, comparison, report, figures and final prediction |
+| [`coach_change/data.py`](coach_change/data.py) | Reads the tables and builds one row per team-season, with the target |
+| [`coach_change/features.py`](coach_change/features.py) | Builds the 33 pre-season features (past information only) |
+| [`coach_change/models.py`](coach_change/models.py) | The 4 models, their hyperparameter grids and the 2 baselines |
+| [`coach_change/evaluation.py`](coach_change/evaluation.py) | Walk-forward, decision rules, metrics, bootstrap, Friedman, importance, nested selection, calibration |
+| [`coach_change/report.py`](coach_change/report.py) | Figures and tables of the automatic report |
+| [`coach_change_experiments.md`](coach_change_experiments.md) | Log of the experiments that led to the final configuration |
 
-Esta versão substitui a primeira versão (`coach_model.py` / `coach_experiment.py`), que continua disponível no histórico do git. As diferenças estão na secção B.12.
+This version replaces the first version (`coach_model.py` / `coach_experiment.py`), which is still available in the git history. The differences are listed in section B.12.
 
 ---
 
-## B.1 O problema
+## B.1 The problem
 
-O enunciado pede "o conjunto de equipas que vão mudar de treinador" na época de teste, assumindo que a previsão é feita **na véspera do primeiro jogo**.
+The assignment asks for "the set of teams that will change coach" in the test season, assuming the prediction is made **on the day before the first game**.
 
-Nessa altura, o treinador que vai começar a época **já é conhecido** (as contratações de verão já aconteceram). Por isso, a única mudança que ainda é incerta é uma **mudança durante a época**: o treinador que começa a época sai antes do fim.
+At that point, the coach who will start the season **is already known** (off-season hirings have already happened). So the only change that is still uncertain is a **change during the season**: the coach who starts the season leaves before the end.
 
-### Definição do alvo (`in_season`, definição principal)
+### Target definition (`in_season`, main definition)
 
-Para cada equipa e época `t`, usando a tabela `Coaches`:
+For each team and season `t`, using the `Coaches` table:
 
 ```text
-treinadores_iniciais = treinadores com o menor stint da época
-treinadores_finais   = treinadores com o maior stint da época
+start_coaches = coaches with the lowest stint of the season
+final_coaches = coaches with the highest stint of the season
 
-mudança = 1  se  treinadores_iniciais ∩ treinadores_finais = ∅
-mudança = 0  caso contrário
+change = 1  if  start_coaches ∩ final_coaches = ∅
+change = 0  otherwise
 ```
 
-Ou seja: **o treinador que começou a época não é o que a acabou.** Detalhes importantes:
+In other words: **the coach who started the season is not the one who finished it.** Important details:
 
-- **Co-treinadores** partilham o mesmo stint, por isso são tratados como conjuntos (ex.: DET 1998).
-- **Interinos que devolvem o lugar não contam.** OTT 2001: Martin → Neilson (2 jogos) → Martin. O treinador que começa é o que acaba, logo `mudança = 0`.
-- Linhas com `g = 0` (stints sem jogos) são ignoradas.
+- **Co-coaches** share the same stint, so coaches are handled as sets (e.g. DET 1998).
+- **Interim coaches who hand the job back do not count.** OTT 2001: Martin → Neilson (2 games) → Martin. The coach who starts is the one who finishes, so `change = 0`.
+- Rows with `g = 0` (stints without games) are ignored.
 
-### Definições alternativas
+### Alternative definitions
 
-| Opção | Definição | Uso |
+| Option | Definition | Use |
 |---|---|---|
-| `--label any_in_season` | Qualquer diferença entre os conjuntos de treinadores dos stints, incluindo um interino que depois devolve o lugar | Para adaptar o alvo, se o docente contar as substituições temporárias |
-| `--label turnover` | O treinador que começa `t` não é o que começa `t+1` (sai durante **ou** depois da época) | Análise de sensibilidade (B.9). Não é a principal porque inclui decisões tomadas depois do fim da época |
+| `--label any_in_season` | Any difference between the coach sets of the stints, including an interim who later hands the job back | To adapt the target if the instructor counts temporary replacements |
+| `--label turnover` | The coach who starts `t` is not the one who starts `t+1` (leaves during **or** after the season) | Sensitivity analysis (B.9). Not the main definition because it includes decisions made after the season ends |
 
-### Quão frequente é?
+### How frequent is it?
 
-![Taxa de mudanças por época](plots/coach_change/in_season/known/change_rate_by_season.png)
+![Change rate per season](plots/coach_change/in_season/known/change_rate_by_season.png)
 
-Desde 1967 (início da era de expansão da NHL), **20,3 %** das equipas mudaram de treinador durante a época (190 em 938). O valor varia muito de época para época (de 8 % a 44 %). É um problema **desequilibrado** (1 positivo para 4 negativos) e **com muito ruído**: um despedimento depende de fatores que não estão nos dados (lesões, dono do clube, balneário, mercado).
+Since 1967 (start of the NHL expansion era), **20.3%** of teams changed coach during the season (190 of 938). The rate varies a lot between seasons (from 8% to 44%). The problem is **imbalanced** (1 positive for every 4 negatives) and **noisy**: a dismissal depends on factors that are not in the data (injuries, ownership, locker room, market).
 
 ---
 
-## B.2 Dados usados
+## B.2 Data used
 
-| Tabela | Para quê |
+| Table | Used for |
 |---|---|
-| `Teams` | Resultados da época anterior (pontos, golos, playoffs, divisão) |
-| `Coaches` | Alvo; quem começa a época; carreira de cada treinador (todas as ligas) |
-| `TeamSplits` | Forma no fim da época anterior (fev.–abr.) |
-| `SeriesPost` | Séries de playoff ganhas na época anterior |
-| `AwardsCoaches` | Prémios do treinador antes da época |
-| `Master` | Saber se o treinador foi jogador (tem `playerID` e `coachID`) |
+| `Teams` | Previous-season results (points, goals, playoffs, division) |
+| `Coaches` | Target; who starts the season; each coach's career (all leagues) |
+| `TeamSplits` | Form at the end of the previous season (Feb.–Apr.) |
+| `SeriesPost` | Playoff series won in the previous season |
+| `AwardsCoaches` | Coach awards before the season |
+| `Master` | Whether the coach was a player (has both `playerID` and `coachID`) |
 
-O modelo usa apenas a liga **NHL**. A carreira dos treinadores conta todas as ligas (ex.: WHA), porque essa experiência também é conhecida antes da época.
+The model uses the **NHL** only. Coaching careers include all leagues (e.g. WHA), because that experience is also known before the season.
 
-**Épocas de treino:** de **1967** em diante. Antes de 1967 a liga tinha só 6 equipas e o contexto é muito diferente. As épocas antigas continuam a ser usadas para calcular o *histórico* (ex.: carreira de um treinador), mas não como exemplos de treino. A época 2004 não existe (lockout); o código trabalha com "época anterior disponível", não com "ano − 1".
+**Training seasons:** from **1967** onwards. Before 1967 the league had only 6 teams and the context was very different. Older seasons are still used to compute *history* (e.g. a coach's career), but not as training examples. The 2004 season does not exist (lockout); the code works with "previous available season", not "year − 1".
 
-**Época de teste:** a pasta `hockey_test_season/` tem as 30 equipas de 2010 (`Teams.csv`) e o treinador que começa a época em cada uma (`Coaches.csv`), sem resultados.
+**Test season:** the `hockey_test_season/` folder contains the 30 teams of 2010 (`Teams.csv`) and the coach who starts the season for each one (`Coaches.csv`), without results.
 
 ---
 
-## B.3 Variáveis (33)
+## B.3 Features (33)
 
-**Regra de ouro:** cada variável da linha (equipa, época `t`) só pode usar informação que existe **na véspera do primeiro jogo da época `t`**. Isto significa: resultados das épocas `< t` e a **identidade** do treinador que começa a época `t`. Nada dos jogos da época `t` é usado: nem `g`/`w` do treinador nessa época, nem quantos stints teve. No código isto é garantido por construção: todas as consultas ao histórico filtram `year < t` (ver `CoachHistory.as_of` e `build_features` em [features.py](coach_change/features.py)).
+**Golden rule:** each feature of a row (team, season `t`) may only use information that exists **on the day before the first game of season `t`**. That means: results of seasons `< t` and the **identity** of the coach who starts season `t`. Nothing from the games of season `t` is used: neither the coach's `g`/`w` in that season nor how many stints there were. In the code this is guaranteed by construction: every history lookup filters `year < t` (see `CoachHistory.as_of` and `build_features` in [features.py](coach_change/features.py)).
 
-Todas as estatísticas de equipa são **relativas à liga** (z-score ou percentil dentro da época), para serem comparáveis entre eras com calendários e médias de golos diferentes.
+All team statistics are **relative to the league** (z-score or percentile within the season), so that they are comparable across eras with different schedules and scoring levels.
 
-### Equipa — época anterior (17)
+### Team — previous season (17)
 
-| Variável | Significado |
+| Feature | Meaning |
 |---|---|
-| `prev_points_pct`, `prev_win_rate` | % de pontos possíveis e % de vitórias |
-| `prev_gf_pg`, `prev_ga_pg`, `prev_gd_pg` | Golos marcados / sofridos / diferença por jogo |
-| `prev_points_z`, `prev_gf_z`, `prev_ga_z` | Os mesmos valores em z-score dentro da época |
-| `prev_league_rank_pct`, `prev_div_rank_pct` | Posição na liga e na divisão (0 = 1.º, 1 = último) |
-| `prev_made_playoffs`, `prev_playoff_series_won` | Foi aos playoffs? Quantas séries ganhou? |
-| `prev_late_form` | % de vitórias em fev.–abr. menos % de vitórias da época (acabou bem ou mal?) |
-| `points_z_change` | Variação do z-score de pontos entre as duas últimas épocas (a equipa está a piorar?) |
-| `mean_points_z_last3` | Média das últimas 3 épocas (nível "estrutural") |
-| `playoff_drought` | Épocas seguidas sem playoffs |
-| `franchise_seasons` | Número de épocas anteriores da franquia (equipas de expansão) |
+| `prev_points_pct`, `prev_win_rate` | % of possible points and % of wins |
+| `prev_gf_pg`, `prev_ga_pg`, `prev_gd_pg` | Goals for / against / difference per game |
+| `prev_points_z`, `prev_gf_z`, `prev_ga_z` | The same values as z-scores within the season |
+| `prev_league_rank_pct`, `prev_div_rank_pct` | Position in the league and division (0 = 1st, 1 = last) |
+| `prev_made_playoffs`, `prev_playoff_series_won` | Did the team make the playoffs? How many series did it win? |
+| `prev_late_form` | Win % in Feb.–Apr. minus the season win % (did the team finish well or badly?) |
+| `points_z_change` | Change in the points z-score between the last two seasons (is the team getting worse?) |
+| `mean_points_z_last3` | Average over the last 3 seasons ("structural" level) |
+| `playoff_drought` | Consecutive seasons without playoffs |
+| `franchise_seasons` | Number of previous seasons of the franchise (expansion teams) |
 
-### Organização (5)
+### Organisation (5)
 
-| Variável | Significado |
+| Feature | Meaning |
 |---|---|
-| `prev_in_season_change` | Mudou de treinador durante a época anterior? |
-| `in_season_changes_last3`, `..._last5` | Quantas mudanças a meio da época nas últimas 3/5 épocas (instabilidade do clube) |
-| `distinct_coaches_last5` | Treinadores diferentes nas últimas 5 épocas |
-| `offseason_change` | O treinador que começa a época é novo (contratado no verão)? |
+| `prev_in_season_change` | Did the team change coach during the previous season? |
+| `in_season_changes_last3`, `..._last5` | Number of mid-season changes in the last 3/5 seasons (club instability) |
+| `distinct_coaches_last5` | Distinct coaches in the last 5 seasons |
+| `offseason_change` | Is the coach who starts the season new (hired in the off-season)? |
 
-### Treinador que começa a época (11)
+### Coach who starts the season (11)
 
-| Variável | Significado |
+| Feature | Meaning |
 |---|---|
-| `coach_team_tenure` | Épocas seguidas que já leva nesta equipa |
-| `coach_promoted_interim` | Era o interino que acabou a época anterior e ficou com o lugar? |
-| `coach_career_seasons`, `coach_career_games` | Experiência como treinador principal |
-| `coach_career_points_pct` | % de pontos na carreira |
-| `coach_career_playoff_win_rate` | % de vitórias nos playoffs na carreira |
-| `coach_prior_teams` | Número de equipas diferentes que já treinou |
-| `coach_prior_dismissals`, `coach_dismissal_rate` | Quantas vezes (e em que proporção) começou uma época e não a acabou |
-| `coach_awards` | Prémios de treinador (ex.: Jack Adams) antes da época |
-| `coach_former_player` | Foi jogador profissional? |
+| `coach_team_tenure` | Consecutive seasons already spent with this team |
+| `coach_promoted_interim` | Was this the interim who finished the previous season and kept the job? |
+| `coach_career_seasons`, `coach_career_games` | Experience as head coach |
+| `coach_career_points_pct` | Career % of points |
+| `coach_career_playoff_win_rate` | Career playoff win % |
+| `coach_prior_teams` | Number of different teams coached before |
+| `coach_prior_dismissals`, `coach_dismissal_rate` | How many times (and in what proportion) the coach started a season and did not finish it |
+| `coach_awards` | Coaching awards (e.g. Jack Adams) before the season |
+| `coach_former_player` | Was the coach a professional player? |
 
-### Variáveis testadas e não incluídas
+### Features tested and not included
 
-As decisões abaixo foram tomadas com o Gradient Boosting, a regra `top_k` e as mesmas 19 épocas de validação. O detalhe está no [registo das experiências](coach_change_experiments.md).
+The decisions below were made with Gradient Boosting, the `top_k` rule and the same 19 validation seasons. Details are in the [experiment log](coach_change_experiments.md).
 
-| Experiência | Resultado na validação 1990–2009 | Decisão |
+| Experiment | Result in the 1990–2009 validation | Decision |
 |---|---|---|
-| Retirar `league_change_rate_last5` e `league_teams` (35 → 33 variáveis). São constantes dentro de cada época, por isso não ajudam a distinguir equipas da mesma época | F1 0,306 → **0,328**; AP 0,301 → **0,315**. Em 2005–2009: F1 0,453 → 0,491, AP 0,442 → 0,416 | Retiradas |
-| Acrescentar `coach_team_games` e `coach_team_win_rate` (histórico do treinador no clube), sobre a base de 35 | F1 0,306 → 0,328; AP 0,301 → 0,294. Em 2005–2009: F1 igual, AP desce | Não incluídas (a AP desceu e o ganho de F1 é de 2 acertos) |
+| Remove `league_change_rate_last5` and `league_teams` (35 → 33 features). They are constant within each season, so they do not help to tell teams of the same season apart | F1 0.306 → **0.328**; AP 0.301 → **0.315**. In 2005–2009: F1 0.453 → 0.491, AP 0.442 → 0.416 | Removed |
+| Add `coach_team_games` and `coach_team_win_rate` (coach's history with the club), on top of the 35-feature base | F1 0.306 → 0.328; AP 0.301 → 0.294. In 2005–2009: same F1, lower AP | Not included (AP dropped and the F1 gain is 2 hits) |
 
-### O que os dados mostram antes de qualquer modelo
+### What the data show before any model
 
-![Taxa de mudança por variável](plots/coach_change/in_season/known/change_rate_by_feature.png)
+![Change rate by feature](plots/coach_change/in_season/known/change_rate_by_feature.png)
 
-- Equipas que terminaram na metade de baixo da tabela mudam mais (≈26 % nos dois quintis de baixo, contra 15–17 % nos restantes).
-- Treinadores com pior registo de carreira são despedidos muito mais vezes (31 % no quintil mais baixo contra 12 % no mais alto). É a relação mais forte com uma só variável.
-- Um treinador contratado no verão tem um pequeno "período de graça" (17 % contra 21 %).
-- O efeito da **antiguidade** não é linear:
+- Teams that finished in the bottom half of the table change more often (≈26% in the two bottom quintiles, vs. 15–17% in the others).
+- Coaches with a poor career record are dismissed much more often (31% in the lowest quintile vs. 12% in the highest). This is the strongest single-feature relationship.
+- A coach hired in the off-season gets a small "grace period" (17% vs. 21%).
+- The effect of **tenure** is not linear:
 
-| Épocas na equipa | 0 | 1 | 2 | 3–4 | 5+ |
+| Seasons with the team | 0 | 1 | 2 | 3–4 | 5+ |
 |---|---|---|---|---|---|
-| Taxa de mudança | 16,8 % | 18,4 % | 25,9 % | 28,5 % | 12,2 % |
+| Change rate | 16.8% | 18.4% | 25.9% | 28.5% | 12.2% |
 
-O risco sobe quando acaba o período de graça (2–4 épocas) e cai para os treinadores que já estão bem estabelecidos. Um modelo linear não consegue representar esta forma em "U invertido". Os modelos de árvores conseguem, e isto explica parte da vantagem do Gradient Boosting (B.7).
+The risk rises when the grace period ends (2–4 seasons) and falls for well-established coaches. A linear model cannot represent this "inverted U" shape. Tree models can, which explains part of the Gradient Boosting advantage (B.7).
 
-### Pré-processamento
+### Preprocessing
 
-Dentro de cada modelo há um `Pipeline` que é **ajustado só nos dados de treino** de cada divisão:
+Each model contains a `Pipeline` that is **fitted on the training data only** of each split:
 
-1. `SimpleImputer(strategy="median", add_indicator=True)`: os valores em falta (ex.: um treinador estreante não tem `coach_career_points_pct`) são preenchidos com a mediana do treino e é criada uma coluna indicadora "estava em falta". Ser estreante é informação útil.
-2. `StandardScaler` para a Regressão Logística e a SVM (sensíveis à escala). As árvores não precisam.
+1. `SimpleImputer(strategy="median", add_indicator=True)`: missing values (e.g. a first-time coach has no `coach_career_points_pct`) are filled with the training median, and a "was missing" indicator column is added. Being a first-time coach is useful information.
+2. `StandardScaler` for Logistic Regression and SVM (scale-sensitive). Trees do not need it.
 
 ---
 
-## B.4 Modelos e baselines
+## B.4 Models and baselines
 
-Os quatro classificadores recebem as mesmas 33 variáveis de pré-época e
-aprendem a estimar o risco de mudança de treinador por equipa. Cada um combina
-essas variáveis de uma forma diferente. A regra de decisão (B.5) transforma
-depois os valores de risco na lista prevista.
+The four classifiers receive the same 33 pre-season features and learn to
+estimate each team's risk of a coaching change. Each one combines the
+features in a different way. A decision rule (B.5) then turns the risk
+values into the predicted list.
 
-- **Regressão logística.** Aprende um peso para cada variável, soma as
-  contribuições e transforma a soma numa estimativa entre 0 e 1 com a função
-  logística. Os coeficientes ajudam a interpretar o modelo, mas descrevem
-  associações nos dados. [Documentação do scikit-learn](https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression)
-- **Random Forest.** Treina 300 árvores com amostras aleatórias dos dados e
-  considera subconjuntos aleatórios de variáveis em cada divisão. O risco é
-  a média das estimativas das árvores. Uma árvore pode aprender, por exemplo,
-  que uma queda de rendimento pesa de forma diferente consoante o tempo que
-  o treinador já leva na equipa. [Documentação do scikit-learn](https://scikit-learn.org/stable/modules/ensemble.html#random-forests)
-- **Gradient Boosting.** Constrói árvores pequenas em sequência. Cada nova
-  árvore corrige o erro do conjunto das anteriores. A implementação usada,
-  `HistGradientBoostingClassifier`, agrupa valores numéricos em intervalos
-  para procurar as divisões das árvores com menos cálculos. [Documentação do scikit-learn](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.HistGradientBoostingClassifier.html)
-- **SVM com kernel RBF.** Aprende uma fronteira não linear entre as classes
-  «muda» e «mantém» com base nos exemplos mais relevantes para essa separação
-  (vetores de suporte). A probabilidade é estimada a partir do valor de
-  decisão (calibração de Platt). [Documentação do scikit-learn](https://scikit-learn.org/stable/modules/svm.html#scores-and-probabilities)
+- **Logistic Regression.** Learns a weight for each feature, adds up the
+  contributions and turns the sum into an estimate between 0 and 1 with the
+  logistic function. The coefficients help to interpret the model, but they
+  describe associations in the data. [scikit-learn documentation](https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression)
+- **Random Forest.** Trains 300 trees on random samples of the data and
+  considers random subsets of features at each split. The risk is the
+  average of the trees' estimates. A tree can learn, for example, that a
+  drop in performance weighs differently depending on how long the coach
+  has been with the team. [scikit-learn documentation](https://scikit-learn.org/stable/modules/ensemble.html#random-forests)
+- **Gradient Boosting.** Builds small trees in sequence. Each new tree
+  corrects the error of the previous ones. The implementation used,
+  `HistGradientBoostingClassifier`, bins numeric values to search for tree
+  splits with less computation. [scikit-learn documentation](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.HistGradientBoostingClassifier.html)
+- **SVM with RBF kernel.** Learns a non-linear boundary between the
+  "changes" and "keeps" classes based on the examples most relevant to that
+  separation (support vectors). The probability is estimated from the
+  decision value (Platt calibration). [scikit-learn documentation](https://scikit-learn.org/stable/modules/svm.html#scores-and-probabilities)
 
-| Modelo | Hiper-parâmetros comparados na validação interna |
+| Model | Hyperparameters compared in the inner validation |
 |---|---|
-| Regressão logística | `C` ∈ {0.003, 0.01, 0.03, 0.1, 0.3, 1}. Controla a força da regularização. |
-| Random Forest | `max_depth` ∈ {3, 6, sem limite} e `min_samples_leaf` ∈ {5, 20}. O número de árvores é fixo em 300. |
-| Gradient Boosting | `learning_rate` ∈ {0.03, 0.1}, `max_depth` ∈ {2, 3} e `max_iter` ∈ {100, 250}. |
-| SVM com kernel RBF | `C` ∈ {0.1, 0.3, 1, 3} e `gamma` ∈ {scale, 0.01}. O `gamma` controla a influência de cada exemplo. |
+| Logistic Regression | `C` ∈ {0.003, 0.01, 0.03, 0.1, 0.3, 1}. Controls the regularisation strength. |
+| Random Forest | `max_depth` ∈ {3, 6, no limit} and `min_samples_leaf` ∈ {5, 20}. The number of trees is fixed at 300. |
+| Gradient Boosting | `learning_rate` ∈ {0.03, 0.1}, `max_depth` ∈ {2, 3} and `max_iter` ∈ {100, 250}. |
+| SVM with RBF kernel | `C` ∈ {0.1, 0.3, 1, 3} and `gamma` ∈ {scale, 0.01}. `gamma` controls the influence of each example. |
 
-Para dar mais peso à classe rara, os modelos usam `class_weight="balanced"`
-(na Random Forest, `"balanced_subsample"`, que calcula os pesos por amostra de
-cada árvore). Isto ajuda a ordenar, mas **inflaciona as probabilidades**.
-Por isso, em cada treino, o risco bruto é corrigido por uma **calibração de
-Platt** (ver B.5 e B.7). [Implementação](coach_change/models.py)
+To give more weight to the rare class, the models use `class_weight="balanced"`
+(in the Random Forest, `"balanced_subsample"`, which computes the weights on
+each tree's sample). This helps ranking, but **inflates the probabilities**.
+That is why, in each training run, the raw risk is corrected by a **Platt
+calibration** (see B.5 and B.7). [Implementation](coach_change/models.py)
 
 ### Baselines
 
-| Baseline | Regra | O que permite verificar |
+| Baseline | Rule | What it checks |
 |---|---|---|
-| **Ninguém muda** (`no_change`) | Atribui risco zero a todas as equipas e devolve uma lista vazia. | Mostra que a exatidão pode ser alta (≈83 %) mesmo falhando todas as mudanças. Por isso a exatidão não é usada. |
-| **Piores da época anterior** (`worst_teams`) | Ordena pelo negativo de `prev_points_z` e escolhe as `k` equipas com pior registo. | Mede se os modelos fazem melhor do que a heurística "despede-se quem perdeu". |
+| **Nobody changes** (`no_change`) | Assigns zero risk to every team and returns an empty list. | Shows that accuracy can be high (≈83%) while missing every change. That is why accuracy is not used. |
+| **Worst previous season** (`worst_teams`) | Ranks by the negative of `prev_points_z` and picks the `k` teams with the worst record. | Measures whether the models do better than the heuristic "the losing coach gets fired". |
 
 ---
 
-## B.5 Protocolo de avaliação
+## B.5 Evaluation protocol
 
-### *Walk-forward*
+### Walk-forward
 
-Os dados são **temporais**. Uma divisão aleatória treino/teste deixaria o modelo "ver o futuro" (ex.: treinar com 2008 e testar em 2003), por isso não é válida. Usamos uma **avaliação walk-forward** (rolling origin), que simula a situação real, época a época:
+The data are **temporal**. A random train/test split would let the model "see the future" (e.g. train on 2008 and test on 2003), so it is not valid. We use a **walk-forward evaluation** (rolling origin), which simulates the real situation season by season:
 
 ```text
-Para cada época de teste T = 1990, 1991, …, 2009   (19 épocas, 522 equipas-época, 89 mudanças)
+For each test season T = 1990, 1991, …, 2009   (19 seasons, 522 team-seasons, 89 changes)
 
-  treino = épocas 1967 … T-1
+  training = seasons 1967 … T-1
   ┌──────────────────────────────────────────────────────────┐
-  │ 1) Afinação (validação interna, também walk-forward)     │
-  │    para cada combinação de hiper-parâmetros:             │
-  │      prever T-5 com modelo treinado até T-6              │
+  │ 1) Tuning (inner validation, also walk-forward)          │
+  │    for each hyperparameter combination:                  │
+  │      predict T-5 with a model trained up to T-6          │
   │      …                                                   │
-  │      prever T-1 com modelo treinado até T-2              │
-  │    escolher a combinação com maior Average Precision     │
-  │ 2) Aprender os limiares de decisão nessas previsões      │
-  │ 3) Re-treinar com TODAS as épocas até T-1                │
-  │ 4) Prever a época T  (só agora se olha para T)           │
+  │      predict T-1 with a model trained up to T-2          │
+  │    pick the combination with the highest Average Prec.   │
+  │ 2) Learn decision thresholds and the calibration on      │
+  │    those predictions                                     │
+  │ 3) Refit on ALL seasons up to T-1                        │
+  │ 4) Predict season T  (only now is T looked at)           │
   └──────────────────────────────────────────────────────────┘
 ```
 
-- **Nenhuma decisão** (hiper-parâmetros, limiar, pré-processamento) usa a época que está a ser avaliada.
-- O modelo é re-treinado 19 vezes e os hiper-parâmetros podem mudar de época para época (no Gradient Boosting foram escolhidas 5 combinações diferentes; ver `fold_details.csv`).
-- As 19 épocas dão 522 previsões fora da amostra. É uma estimativa muito mais estável do que avaliar numa só época (2009 tem apenas 3 mudanças).
+- **No decision** (hyperparameters, threshold, calibration, preprocessing) uses the season being evaluated.
+- The model is refitted 19 times and the hyperparameters may change from season to season (Gradient Boosting used 5 different combinations; see `fold_details.csv`).
+- The 19 seasons give 522 out-of-sample predictions. This is a much more stable estimate than evaluating a single season (2009 has only 3 changes).
 
-### Métricas
+### Metrics
 
-| Métrica | O que mede | Nota |
+| Metric | What it measures | Note |
 |---|---|---|
-| **Average Precision (AP, PR-AUC)** | Qualidade da ordenação do risco, com foco nos positivos | Usada para afinar os hiper-parâmetros. Valor aleatório = taxa base (0,17) |
-| ROC AUC | Probabilidade de uma equipa que muda ter risco maior do que uma que não muda | 0,5 = aleatório |
-| Brier score | Erro quadrático das probabilidades (calibração) | Menor é melhor. Prever sempre 0,17 dá ≈0,141 |
-| Precision / Recall / **F1** | Qualidade do **conjunto** de equipas previsto | É o que o enunciado pede. Usado para escolher a configuração final |
+| **Average Precision (AP, PR-AUC)** | Quality of the risk ranking, focused on the positives | Used to tune the hyperparameters. Random value = base rate (0.17) |
+| ROC AUC | Probability that a team that changes gets a higher risk than one that does not | 0.5 = random |
+| Brier score | Squared error of the probabilities (calibration) | Lower is better. Always predicting 0.17 gives ≈0.141 |
+| Precision / Recall / **F1** | Quality of the predicted **set** of teams | This is what the assignment asks for. Used to choose the final configuration |
 
-### Do risco ao conjunto de equipas: regras de decisão
+### Probability calibration
 
-### Calibração das probabilidades
-
-O risco bruto que sai dos modelos está inflacionado pelo `class_weight="balanced"`. Em cada treino (para cada época T), ajusta-se uma **calibração de Platt** nas previsões da validação interna (as mesmas épocas T-5 … T-1 usadas para afinar):
+The raw risk produced by the models is inflated by `class_weight="balanced"`. In each training run (for each season T), a **Platt calibration** is fitted on the inner validation predictions (the same seasons T-5 … T-1 used for tuning):
 
 ```text
-probabilidade calibrada = sigmoide(a · logit(risco bruto) + b)
+calibrated probability = sigmoid(a · logit(raw risk) + b)
 ```
 
-Como `a > 0`, a transformação é **monótona**: não muda a ordem das equipas, por isso a AP, o ROC AUC e as regras `top_k`, `threshold_f1` e `threshold_f05` ficam iguais. Muda o significado dos números: uma probabilidade calibrada de 0,30 quer dizer "≈30 % das equipas com este valor mudam de treinador". Se a validação interna não tiver sinal (`a ≤ 0`), a probabilidade passa a ser a taxa base.
+Since `a > 0`, the transformation is **monotonic**: it does not change the order of the teams, so AP, ROC AUC and the `top_k`, `threshold_f1` and `threshold_f05` rules stay the same. What changes is the meaning of the numbers: a calibrated probability of 0.30 means "≈30% of teams with this value change coach". If the inner validation has no signal (`a ≤ 0`), the probability becomes the base rate.
 
-### Do risco ao conjunto de equipas: regras de decisão
+### From risk to a set of teams: decision rules
 
-O modelo dá um risco por equipa, mas o enunciado pede um **conjunto**. Foram comparadas cinco regras:
+The model gives a risk per team, but the assignment asks for a **set**. Five rules were compared:
 
-| Regra | Definição |
+| Rule | Definition |
 |---|---|
-| `top_k` | As *k* equipas com maior risco, com *k* = taxa de mudanças das últimas 10 épocas × n.º de equipas (k entre 4 e 6; k = 5 em 2010) |
-| `threshold_f1` | Risco ≥ limiar que maximizou o F1 na validação interna |
-| `threshold_f05` | Risco ≥ limiar que maximizou o F0,5 (dá mais peso à precisão) |
-| `p50` | Risco **bruto** (não calibrado) ≥ 0,50 |
-| `expected_count` | As *n* equipas com maior risco, com *n* = soma das probabilidades calibradas da época (número de mudanças que o modelo espera). Ao contrário da `top_k`, *n* adapta-se à época: se há muitas equipas em risco, assinala mais |
+| `top_k` | The *k* riskiest teams, with *k* = change rate of the last 10 seasons × number of teams (k between 4 and 6; k = 5 in 2010) |
+| `threshold_f1` | Risk ≥ the threshold that maximised F1 in the inner validation |
+| `threshold_f05` | Risk ≥ the threshold that maximised F0.5 (more weight on precision) |
+| `p50` | **Raw** (uncalibrated) risk ≥ 0.50 |
+| `expected_count` | The *n* riskiest teams, with *n* = sum of the season's calibrated probabilities (the number of changes the model expects). Unlike `top_k`, *n* adapts to the season: if many teams are at risk, it flags more |
 
-Todas as regras são calculadas só com épocas anteriores à época avaliada. A `top_k` usa o mesmo *k* para todos os modelos e para a baseline, por isso o seu F1 compara diretamente a **capacidade de ordenar**. Atenção: o "0,50" da `p50` está na escala bruta do modelo e **não** significa 50 % de probabilidade (na escala calibrada, 0,50 bruto do GB em 2010 corresponde a ≈0,21).
+All rules are computed with seasons before the evaluated season only. `top_k` uses the same *k* for every model and for the baseline, so its F1 directly compares the **ranking ability**. Note: the "0.50" of `p50` is on the model's raw scale and does **not** mean a 50% probability (on the calibrated scale, a raw GB score of 0.50 in 2010 corresponds to ≈0.21).
 
-O par modelo + regra final é escolhido pelo F1 agregado das 19 épocas (B.8). Como essa escolha olha para todas as épocas, a sua qualidade real é estimada à parte, com **seleção aninhada** (B.8).
-
----
-
-## B.6 Análise estatística
-
-Com tão poucos positivos por época, é preciso saber se as diferenças entre modelos são reais ou ruído:
-
-1. **Intervalos de confiança de 95 % por bootstrap**: reamostram-se **épocas inteiras** (não linhas, porque as equipas da mesma época não são independentes) 1000 vezes.
-2. **Bootstrap emparelhado** contra o melhor modelo: em cada reamostragem calcula-se a diferença entre dois modelos **nas mesmas épocas**. Se o intervalo da diferença não contém 0, a diferença é consistente.
-3. **Teste de Friedman** sobre a AP de cada época, com o rank médio de cada modelo.
-4. **Importância por permutação, fora da amostra**: em cada época de teste baralha-se uma variável (ou um grupo inteiro) e mede-se quanto desce a AP.
-5. **Ablação**: repete-se toda a experiência **sem as variáveis do treinador**.
+The final model + rule pair is chosen by the pooled F1 over the 19 seasons (B.8). Since that choice looks at all seasons, its real quality is estimated separately with **nested selection** (B.8).
 
 ---
 
-## B.7 Resultados da validação (1990–2009)
+## B.6 Statistical analysis
 
-Todos os números são previsões **fora da amostra** em 1990–2009 (19 épocas, 522 equipas-época, 89 mudanças, taxa base 17,0 %), com 33 variáveis e o treinador inicial conhecido. Relatório gerado automaticamente: [`outputs/coach_change/in_season/known/report.md`](outputs/coach_change/in_season/known/report.md).
+With so few positives per season, we need to know whether the differences between models are real or noise:
 
-### Tabela principal (ordenação + regra `top_k`, igual para todos)
+1. **95% bootstrap confidence intervals**: **whole seasons** are resampled (not rows, because teams of the same season are not independent) 1000 times.
+2. **Paired bootstrap** against the best model: in each resample, the difference between two models is computed **on the same seasons**. If the interval of the difference does not contain 0, the difference is consistent.
+3. **Friedman test** on the per-season AP, with the average rank of each model.
+4. **Out-of-sample permutation importance**: in each test season one feature (or a whole group) is shuffled and the drop in AP is measured.
+5. **Ablation**: the whole experiment is repeated **without the coach features**.
 
-| Modelo | Avg. Precision | ROC AUC | Brier (bruto) | Brier (calibrado) | **F1 (top-k)** | Acertos / previstos |
+---
+
+## B.7 Validation results (1990–2009)
+
+All numbers are **out-of-sample** predictions for 1990–2009 (19 seasons, 522 team-seasons, 89 changes, base rate 17.0%), with 33 features and the starting coach known. Automatically generated report: [`outputs/coach_change/in_season/known/report.md`](outputs/coach_change/in_season/known/report.md).
+
+### Main table (ranking + `top_k` rule, the same for all)
+
+| Model | Avg. Precision | ROC AUC | Brier (raw) | Brier (calibrated) | **F1 (top-k)** | Hits / predicted |
 |---|---|---|---|---|---|---|
-| Regressão Logística | 0,234 | 0,595 | 0,228 | 0,140 | 0,197 | 18 / 94 |
-| Random Forest | 0,251 | 0,606 | 0,172 | 0,140 | 0,295 | 27 / 94 |
-| **Gradient Boosting** | **0,315** | **0,631** | 0,187 | **0,137** | **0,328** | **30 / 94** |
-| SVM (RBF) | 0,270 | 0,589 | 0,140 | 0,140 | 0,262 | 24 / 94 |
-| Baseline: ninguém muda | 0,170 | 0,500 | – | – | 0 | 0 / 0 |
-| Baseline: piores da época anterior | 0,222 | 0,578 | – | – | 0,262 | 24 / 94 |
+| Logistic Regression | 0.234 | 0.595 | 0.228 | 0.140 | 0.197 | 18 / 94 |
+| Random Forest | 0.251 | 0.606 | 0.172 | 0.140 | 0.295 | 27 / 94 |
+| **Gradient Boosting** | **0.315** | **0.631** | 0.187 | **0.137** | **0.328** | **30 / 94** |
+| SVM (RBF) | 0.270 | 0.589 | 0.140 | 0.140 | 0.262 | 24 / 94 |
+| Baseline: nobody changes | 0.170 | 0.500 | – | – | 0 | 0 / 0 |
+| Baseline: worst previous season | 0.222 | 0.578 | – | – | 0.262 | 24 / 94 |
 
-Intervalos de 95 % do Gradient Boosting: AP [0,222; 0,411], ROC AUC [0,541; 0,723], F1 top-k [0,223; 0,415].
+95% intervals for Gradient Boosting: AP [0.222, 0.411], ROC AUC [0.541, 0.723], F1 top-k [0.223, 0.415].
 
-![Métricas com intervalos de confiança](plots/coach_change/in_season/known/metrics_with_ci.png)
+![Metrics with confidence intervals](plots/coach_change/in_season/known/metrics_with_ci.png)
 
-![Curvas precision-recall](plots/coach_change/in_season/known/pr_curves.png)
+![Precision-recall curves](plots/coach_change/in_season/known/pr_curves.png)
 
-![Curvas ROC](plots/coach_change/in_season/known/roc_curves.png)
+![ROC curves](plots/coach_change/in_season/known/roc_curves.png)
 
-### Interpretação
+### Interpretation
 
-**1. O Gradient Boosting é o melhor a ordenar o risco.** Tem a maior AP (0,315, quase o dobro da taxa base de 0,17) e o maior ROC AUC. O bootstrap emparelhado (diferença = outro − GB):
+**1. Gradient Boosting is the best at ranking risk.** It has the highest AP (0.315, almost twice the 0.17 base rate) and the highest ROC AUC. Paired bootstrap (difference = other − GB):
 
-| Comparação | Diferença na AP | IC 95 % | Diferença no F1 top-k | IC 95 % |
+| Comparison | AP difference | 95% CI | F1 top-k difference | 95% CI |
 |---|---|---|---|---|
-| Regressão Logística | −0,080 | [−0,139; −0,017] | −0,132 | [−0,221; −0,043] |
-| Random Forest | −0,061 | [−0,107; −0,016] | −0,035 | [−0,102; 0,034] |
-| SVM | −0,044 | [−0,107; 0,015] | −0,067 | [−0,160; 0,011] |
-| Baseline "piores" | −0,091 | [−0,166; −0,012] | −0,068 | [−0,165; 0,043] |
+| Logistic Regression | −0.080 | [−0.139, −0.017] | −0.132 | [−0.221, −0.043] |
+| Random Forest | −0.061 | [−0.107, −0.016] | −0.035 | [−0.102, 0.034] |
+| SVM | −0.044 | [−0.107, 0.015] | −0.067 | [−0.160, 0.011] |
+| "Worst teams" baseline | −0.091 | [−0.166, −0.012] | −0.068 | [−0.165, 0.043] |
 
-- Na **ordenação (AP)**, o GB é consistentemente melhor do que a LR, a RF e a baseline. Face à SVM a diferença não é significativa.
-- No **conjunto (F1 top-k)**, o GB só é significativamente melhor do que a LR. Com ≈5 mudanças por época, 19 épocas não chegam para separar as restantes diferenças de F1 do ruído.
+- In **ranking (AP)**, GB is consistently better than LR, RF and the baseline. Against the SVM the difference is not significant.
+- In the **set (F1 top-k)**, GB is only significantly better than LR. With ≈5 changes per season, 19 seasons are not enough to separate the other F1 differences from noise.
 
-**2. As diferenças por época são grandes.** No teste de Friedman sobre a AP por época, χ² = 8,50 e p = 0,075 (não significativo a 5 %). Ranks médios (1 = melhor): GB 2,40, RF 2,68, SVM 2,84, LR 3,40, baseline 3,68. A ordem é a mesma das métricas agregadas.
+**2. Differences between seasons are large.** In the Friedman test on per-season AP, χ² = 8.50 and p = 0.075 (not significant at 5%). Average ranks (1 = best): GB 2.40, RF 2.68, SVM 2.84, LR 3.40, baseline 3.68. The order is the same as in the pooled metrics.
 
-![F1 por época](plots/coach_change/in_season/known/f1_per_season.png)
+![F1 per season](plots/coach_change/in_season/known/f1_per_season.png)
 
-Há épocas em que todos os modelos falham (1992, F1 = 0) e outras em que todos acertam bastante (1994, F1 ≈ 0,57). Uma parte grande dos despedimentos não é previsível com estes dados.
+There are seasons in which every model fails (1992, F1 = 0) and others in which all of them do well (1994, F1 ≈ 0.57). A large part of the dismissals cannot be predicted with these data.
 
-**3. Calibração: o risco bruto está inflacionado; depois da calibração fica realista.**
+**3. Calibration: the raw risk is inflated; after calibration it is realistic.**
 
-![Calibração](plots/coach_change/in_season/known/calibration.png)
+![Calibration](plots/coach_change/in_season/known/calibration.png)
 
-- **Antes (painel da esquerda):** por causa do `class_weight="balanced"`, a LR e as árvores atribuem riscos acima da frequência real: quando o GB diz ≈0,65, a taxa observada é ≈0,33. A SVM já tem uma calibração de Platt interna, mas comprime tudo perto de 0,17 (nunca chega a 0,5).
-- **Depois (painel da direita):** com a calibração de Platt aprendida na validação interna, os pontos ficam perto da diagonal. A probabilidade média prevista pelo GB é 0,173 para uma taxa real de 0,170, e o Brier desce de 0,187 para **0,137**. É o único modelo abaixo de prever sempre a taxa base (≈0,141), embora por pouco.
-- As probabilidades calibradas nunca passam de ≈0,35: **nenhuma equipa tem mais de um terço de probabilidade de mudar**. Este é o limite do que os dados permitem prever.
-- O limiar de 0,50 da regra `p50` está na escala bruta. Não significa "50 % de probabilidade": na validação, as equipas assinaladas mudaram em 28 % dos casos.
+- **Before (left panel):** because of `class_weight="balanced"`, LR and the tree models assign risks above the real frequency: when GB says ≈0.65, the observed rate is ≈0.33. The SVM already has an internal Platt calibration, but it squeezes everything close to 0.17 (it never reaches 0.5).
+- **After (right panel):** with the Platt calibration learned on the inner validation, the points lie close to the diagonal. The mean probability predicted by GB is 0.173 for a real rate of 0.170, and the Brier score drops from 0.187 to **0.137**. It is the only model below always predicting the base rate (≈0.141), although only slightly.
+- Calibrated probabilities never exceed ≈0.35: **no team has more than a one-in-three chance of changing coach**. This is the limit of what the data can predict.
+- The 0.50 threshold of the `p50` rule is on the raw scale. It does not mean "50% probability": in validation, the flagged teams changed coach in 28% of cases.
 
-### Regras de decisão
+### Decision rules
 
-![Regras de decisão](plots/coach_change/in_season/known/decision_rules.png)
+![Decision rules](plots/coach_change/in_season/known/decision_rules.png)
 
-F1 agregado em 1990–2009 (19 épocas, 89 mudanças):
+Pooled F1 over 1990–2009 (19 seasons, 89 changes):
 
-| Modelo | `top_k` | `threshold_f1` | `threshold_f05` | `p50` | `expected_count` |
+| Model | `top_k` | `threshold_f1` | `threshold_f05` | `p50` | `expected_count` |
 |---|---|---|---|---|---|
-| Regressão Logística | 0,197 | 0,281 | 0,226 | 0,285 | 0,222 |
-| Random Forest | 0,295 | 0,293 | 0,217 | 0,205 | 0,271 |
-| **Gradient Boosting** | 0,328 | 0,333 | 0,205 | **0,341** | 0,333 |
-| SVM | 0,262 | 0,302 | 0,260 | 0,000 | 0,295 |
-| Baseline "piores" (top-k) | 0,262 | | | | |
+| Logistic Regression | 0.197 | 0.281 | 0.226 | 0.285 | 0.222 |
+| Random Forest | 0.295 | 0.293 | 0.217 | 0.205 | 0.271 |
+| **Gradient Boosting** | 0.328 | 0.333 | 0.205 | **0.341** | 0.333 |
+| SVM | 0.262 | 0.302 | 0.260 | 0.000 | 0.295 |
+| "Worst teams" baseline (top-k) | 0.262 | | | | |
 
-Detalhe do Gradient Boosting:
+Gradient Boosting in detail:
 
-| Regra | Alertas | Acertos | Precisão | Recall | F1 |
+| Rule | Alerts | Hits | Precision | Recall | F1 |
 |---|---|---|---|---|---|
-| **`p50`** | 134 | 38 | 28,4 % | 42,7 % | **0,341** |
-| `threshold_f1` | 181 | 45 | 24,9 % | 50,6 % | 0,333 |
-| `expected_count` | 91 | 30 | 33,0 % | 33,7 % | 0,333 |
-| `top_k` | 94 | 30 | 31,9 % | 33,7 % | 0,328 |
-| `threshold_f05` | 38 | 13 | 34,2 % | 14,6 % | 0,205 |
+| **`p50`** | 134 | 38 | 28.4% | 42.7% | **0.341** |
+| `threshold_f1` | 181 | 45 | 24.9% | 50.6% | 0.333 |
+| `expected_count` | 91 | 30 | 33.0% | 33.7% | 0.333 |
+| `top_k` | 94 | 30 | 31.9% | 33.7% | 0.328 |
+| `threshold_f05` | 38 | 13 | 34.2% | 14.6% | 0.205 |
 
-- `top_k` e `expected_count` preveem um número de mudanças parecido com o real (94 e 91 para 89) e têm a melhor precisão entre as regras com recall razoável. A `expected_count` faz o mesmo que a `top_k` com menos alertas, porque o número de equipas vem do próprio modelo.
-- `p50` e `threshold_f1` dão mais alertas: ganham recall à custa de precisão.
-- O `threshold_f05` aprende limiares altos com poucos exemplos e acaba por assinalar muito poucas equipas.
-- As regras que dependem da escala bruta comportam-se de forma muito diferente consoante o modelo (ex.: `p50` na SVM nunca assinala ninguém). A `expected_count`, que usa as probabilidades calibradas, é estável nos 4 modelos (87–91 alertas).
+- `top_k` and `expected_count` predict a number of changes close to the real one (94 and 91 for 89) and have the best precision among the rules with reasonable recall. `expected_count` does the same as `top_k` with fewer alerts, because the number of teams comes from the model itself.
+- `p50` and `threshold_f1` raise more alerts: they gain recall at the cost of precision.
+- `threshold_f05` learns high thresholds from few examples and ends up flagging very few teams.
+- The rules that depend on the raw scale behave very differently from one model to another (e.g. `p50` never flags anyone with the SVM). `expected_count`, which uses the calibrated probabilities, is stable across the 4 models (87–91 alerts).
 
-### O que o modelo aprendeu (importância por permutação)
+### What the model learned (permutation importance)
 
-![Importância — Gradient Boosting](plots/coach_change/in_season/known/importance_gradient_boosting.png)
+![Importance — Gradient Boosting](plots/coach_change/in_season/known/importance_gradient_boosting.png)
 
-Descida da AP ao baralhar cada grupo de variáveis:
+Drop in AP when each feature group is shuffled:
 
-| Grupo de variáveis | GB | LR | RF | SVM |
+| Feature group | GB | LR | RF | SVM |
 |---|---|---|---|---|
-| Equipa | 0,116 | 0,035 | 0,070 | 0,092 |
-| **Treinador** | 0,105 | 0,008 | 0,030 | 0,035 |
-| Organização | −0,006 | 0,016 | 0,000 | 0,014 |
+| Team | 0.116 | 0.035 | 0.070 | 0.092 |
+| **Coach** | 0.105 | 0.008 | 0.030 | 0.035 |
+| Organisation | −0.006 | 0.016 | 0.000 | 0.014 |
 
-- O GB baseia-se em **duas** fontes de informação: o rendimento da equipa e o perfil do treinador.
-- A variável mais importante do GB é **`coach_team_tenure`** (0,067), a antiguidade na equipa. É a relação não-linear da secção B.3, que a LR não consegue usar.
-- Seguem-se `prev_win_rate` (0,043), `prev_ga_pg` (0,031), `points_z_change` (0,025), `prev_ga_z` (0,020), `prev_gd_pg` (0,017) e `coach_awards` (0,013).
-- A LR apoia-se em efeitos lineares simples: `offseason_change`, `prev_made_playoffs`, `prev_win_rate`.
+- GB relies on **two** sources of information: team performance and the coach's profile.
+- GB's most important feature is **`coach_team_tenure`** (0.067), the tenure with the team. This is the non-linear relationship from section B.3, which LR cannot use.
+- Next come `prev_win_rate` (0.043), `prev_ga_pg` (0.031), `points_z_change` (0.025), `prev_ga_z` (0.020), `prev_gd_pg` (0.017) and `coach_awards` (0.013).
+- LR relies on simple linear effects: `offseason_change`, `prev_made_playoffs`, `prev_win_rate`.
 
-### Ablação: sem as variáveis do treinador
+### Ablation: without the coach features
 
-| Modelo | AP (todas → sem treinador) | ROC AUC (todas → sem treinador) |
+| Model | AP (all → without coach) | ROC AUC (all → without coach) |
 |---|---|---|
-| Regressão Logística | 0,234 → 0,221 | 0,595 → 0,559 |
-| Random Forest | 0,251 → 0,220 | 0,606 → 0,557 |
-| **Gradient Boosting** | **0,315 → 0,191** | 0,631 → 0,537 |
-| SVM | 0,270 → 0,208 | 0,589 → 0,561 |
+| Logistic Regression | 0.234 → 0.221 | 0.595 → 0.559 |
+| Random Forest | 0.251 → 0.220 | 0.606 → 0.557 |
+| **Gradient Boosting** | **0.315 → 0.191** | 0.631 → 0.537 |
+| SVM | 0.270 → 0.208 | 0.589 → 0.561 |
 
-Sem as variáveis do treinador **todos os modelos pioram** e ficam ao nível (ou abaixo) da baseline "piores da época anterior" (AP 0,222). **Saber quem é o treinador que começa a época é o principal contributo desta solução.** Saber só como a equipa jogou no ano anterior não chega.
+Without the coach features **every model gets worse** and falls to (or below) the level of the "worst previous season" baseline (AP 0.222). **Knowing who the coach starting the season is, is the main contribution of this solution.** Knowing only how the team played the previous year is not enough.
 
 ---
 
-## B.8 Escolha da configuração final
+## B.8 Choice of the final configuration
 
-**Critério:** o par modelo + regra com maior **F1 agregado** nas 19 épocas de validação, porque o F1 avalia diretamente o conjunto de equipas pedido no enunciado. A AP serve para comparar a ordenação.
+**Criterion:** the model + rule pair with the highest **pooled F1** over the 19 validation seasons, because F1 directly evaluates the set of teams the assignment asks for. AP is used to compare the ranking.
 
-**Escolha:** **Gradient Boosting + `p50`** (F1 0,341). Melhor regra de cada modelo:
+**Choice:** **Gradient Boosting + `p50`** (F1 0.341). Best rule of each model:
 
-| Modelo ou baseline | Melhor regra | Alertas | Acertos | Precisão | Recall | F1 |
+| Model or baseline | Best rule | Alerts | Hits | Precision | Recall | F1 |
 |---|---|---|---|---|---|---|
-| **Gradient Boosting** | `p50` | 134 | 38 | 28,4 % | 42,7 % | **0,341** |
-| SVM | `threshold_f1` | 209 | 45 | 21,5 % | 50,6 % | 0,302 |
-| Random Forest | `top_k` | 94 | 27 | 28,7 % | 30,3 % | 0,295 |
-| Regressão logística | `p50` | 206 | 42 | 20,4 % | 47,2 % | 0,285 |
-| Piores da época anterior | `top_k` | 94 | 24 | 25,5 % | 27,0 % | 0,262 |
+| **Gradient Boosting** | `p50` | 134 | 38 | 28.4% | 42.7% | **0.341** |
+| SVM | `threshold_f1` | 209 | 45 | 21.5% | 50.6% | 0.302 |
+| Random Forest | `top_k` | 94 | 27 | 28.7% | 30.3% | 0.295 |
+| Logistic Regression | `p50` | 206 | 42 | 20.4% | 47.2% | 0.285 |
+| Worst previous season | `top_k` | 94 | 24 | 25.5% | 27.0% | 0.262 |
 
-Cuidados na interpretação:
+Caveats:
 
-- A diferença entre `p50` e as outras regras do GB é pequena: `p50` − `threshold_f1` = +0,007, IC 95 % [−0,030; 0,048]. A escolha da regra é quase indiferente; o que importa é o modelo.
-- Face à baseline "piores", o GB + `p50` tem +0,079 de F1, IC 95 % [−0,025; 0,180]: em 19 épocas a vantagem no F1 não é significativa, embora a vantagem na AP seja (B.7).
-- Nas 5 épocas mais recentes (2005–2009), o GB com `top_k` teve F1 0,491, o `p50` 0,471 e a baseline "piores" 0,226 (diferença GB top-k − baseline +0,264, IC 95 % [0,113; 0,407]).
-- A opção `--rule auto` escolhe entre as 5 regras dos 4 modelos (20 pares) e, com estes dados, chega a GB + `p50`. A previsão final pode ser obtida com ou sem `--rule p50`.
+- The difference between `p50` and the other GB rules is small: `p50` − `threshold_f1` = +0.007, 95% CI [−0.030, 0.048]. The choice of rule hardly matters; what matters is the model.
+- Against the "worst teams" baseline, GB + `p50` gains +0.079 F1, 95% CI [−0.025, 0.180]: over 19 seasons the F1 advantage is not significant, although the AP advantage is (B.7).
+- In the 5 most recent seasons (2005–2009), GB with `top_k` reached F1 0.491, `p50` 0.471 and the "worst teams" baseline 0.226 (difference GB top-k − baseline +0.264, 95% CI [0.113, 0.407]).
+- The `--rule auto` option chooses among the 5 rules of the 4 models (20 pairs) and, with these data, arrives at GB + `p50`. The final prediction can be obtained with or without `--rule p50`.
 
-### Estimativa sem viés: seleção aninhada
+### Unbiased estimate: nested selection
 
-O F1 de 0,341 é o **melhor de 20 pares** avaliados nas mesmas épocas, por isso é otimista: parte do valor vem de ter escolhido, com o resultado à vista, o par que teve mais sorte. Para medir quanto vale de facto o procedimento "escolher o melhor par e prever", repetiu-se a escolha **dentro** do walk-forward:
+The F1 of 0.341 is the **best of 20 pairs** evaluated on the same seasons, so it is optimistic: part of the value comes from having picked, with the results in view, the pair that got luckiest. To measure what the procedure "choose the best pair and predict" is really worth, the choice was repeated **inside** the walk-forward:
 
 ```text
-Para cada época T = 1995, …, 2009:
-  escolher o par modelo + regra com maior F1 nas épocas de validação 1990 … T-1
-  aplicar esse par à época T
+For each season T = 1995, …, 2009:
+  choose the model + rule pair with the highest F1 on validation seasons 1990 … T-1
+  apply that pair to season T
 ```
 
-As previsões das épocas anteriores já tinham sido feitas sem ver T, por isso a época T nunca influencia a escolha. As 5 primeiras épocas (1990–1994) servem só de histórico inicial.
+The predictions for the earlier seasons were already made without seeing T, so season T never influences the choice. The first 5 seasons (1990–1994) only serve as initial history.
 
-| Procedimento (1995–2009, 14 épocas, 74 mudanças) | Alertas | Acertos | Precisão | Recall | **F1** | IC 95 % |
+| Procedure (1995–2009, 14 seasons, 74 changes) | Alerts | Hits | Precision | Recall | **F1** | 95% CI |
 |---|---|---|---|---|---|---|
-| **Seleção aninhada** (estimativa honesta) | 144 | 31 | 21,5 % | 41,9 % | **0,284** | [0,212; 0,355] |
-| GB + `p50` escolhido no fim, com todas as épocas (otimista) | 100 | 28 | 28,0 % | 37,8 % | 0,322 | [0,221; 0,422] |
-| Baseline "piores" (`top_k`) | 70 | 18 | 25,7 % | 24,3 % | 0,250 | [0,163; 0,340] |
+| **Nested selection** (honest estimate) | 144 | 31 | 21.5% | 41.9% | **0.284** | [0.212, 0.355] |
+| GB + `p50` chosen at the end, with all seasons (optimistic) | 100 | 28 | 28.0% | 37.8% | 0.322 | [0.221, 0.422] |
+| "Worst teams" baseline (`top_k`) | 70 | 18 | 25.7% | 24.3% | 0.250 | [0.163, 0.340] |
 
-- O **otimismo da seleção** é de ≈0,04 de F1 (0,322 → 0,284; diferença −0,037, IC [−0,097; 0,021]). O valor que se deve esperar em épocas novas é ≈0,28, não 0,34.
-- A seleção aninhada fica acima da baseline "piores" (+0,034), mas sem significância (IC [−0,058; 0,120]).
-- As escolhas mudam ao longo do tempo: o GB é escolhido em 8 das 14 épocas (1996–1997, 1999–2000 e 2006–2009) e a SVM nas outras 6 (1995, 1998 e 2001–2005, com `expected_count` ou `threshold_f1`). Com poucas épocas de histórico, a escolha é instável e por isso perde F1. A partir de 2006 o procedimento escolhe sempre o GB, com `p50` em 2006, 2007 e 2009, o que coincide com a escolha final.
+- The **selection optimism** is ≈0.04 F1 (0.322 → 0.284; difference −0.037, CI [−0.097, 0.021]). The value to expect on new seasons is ≈0.28, not 0.34.
+- Nested selection is above the "worst teams" baseline (+0.034), but not significantly (CI [−0.058, 0.120]).
+- The choices change over time: GB is chosen in 8 of the 14 seasons (1996–1997, 1999–2000 and 2006–2009) and the SVM in the other 6 (1995, 1998 and 2001–2005, with `expected_count` or `threshold_f1`). With few seasons of history, the choice is unstable and therefore loses F1. From 2006 onwards the procedure always chooses GB, with `p50` in 2006, 2007 and 2009, which matches the final choice.
 
-[Escolha por época](outputs/coach_change/in_season/known/nested_selection.csv) · [Resumo](outputs/coach_change/in_season/known/nested_summary.csv)
+[Choice per season](outputs/coach_change/in_season/known/nested_selection.csv) · [Summary](outputs/coach_change/in_season/known/nested_summary.csv)
 
-### Treinador inicial conhecido vs. desconhecido
+### Starting coach known vs. unknown
 
-Se o treinador que começa a época não for fornecido, o script usa o treinador que acabou a época anterior (`--coach-mode unknown` oculta essa informação também no treino, para a validação ser justa). Numa comparação feita com a versão anterior de 35 variáveis, em 2005–2009:
+If the coach who starts the season is not provided, the script uses the coach who finished the previous season (`--coach-mode unknown` also hides this information during training, so that validation is fair). In a comparison made with the previous 35-feature version, over 2005–2009:
 
-| Alvo | Treinador inicial | Melhor par | F1 |
+| Target | Starting coach | Best pair | F1 |
 |---|---|---|---:|
-| `in_season` | Conhecido | Gradient Boosting, `top_k` | 0,453 |
-| `in_season` | Desconhecido | SVM, `threshold_f05` | 0,326 |
-| `any_in_season` | Conhecido | Gradient Boosting, `top_k` | 0,407 |
-| `any_in_season` | Desconhecido | Random Forest, `threshold_f05` | 0,326 |
+| `in_season` | Known | Gradient Boosting, `top_k` | 0.453 |
+| `in_season` | Unknown | SVM, `threshold_f05` | 0.326 |
+| `any_in_season` | Known | Gradient Boosting, `top_k` | 0.407 |
+| `any_in_season` | Unknown | Random Forest, `threshold_f05` | 0.326 |
 
-Com o mesmo GB + `top_k`, o F1 caía de 0,453 para 0,264 ao ocultar o treinador inicial. Isto confirma a ablação: **fornecer o treinador que começa a época é importante** (é o que a pasta `hockey_test_season/` faz).
-
----
-
-## B.9 Análise de sensibilidade: alvo `turnover`
-
-Com `turnover` (sai durante **ou** depois da época), a taxa base sobe para 35 %. Teste em 1990–2008 (18 épocas; 2009 não tem rótulo porque precisaria de 2010). Esta corrida foi feita com a versão anterior de 35 variáveis:
-
-| Modelo | Avg. Precision | ROC AUC | F1 (top-k) |
-|---|---|---|---|
-| Regressão Logística | 0,426 | 0,580 | 0,420 |
-| Random Forest | 0,403 | 0,551 | 0,426 |
-| Gradient Boosting | 0,394 | 0,545 | 0,415 |
-| SVM | **0,432** | 0,578 | 0,426 |
-| Baseline "piores" | 0,358 | 0,494 | 0,358 |
-| Baseline "ninguém" (taxa base) | 0,352 | 0,500 | 0 |
-
-Os 4 modelos continuam a bater as baselines, mas o sinal é mais fraco (AUC ≈ 0,55–0,58) e os modelos mais simples ficam ligeiramente à frente. Os F1 absolutos são maiores só porque há mais positivos; o ganho face à taxa base é **menor** do que na definição principal. Relatório: [`outputs/coach_change/turnover/report.md`](outputs/coach_change/turnover/report.md).
+With the same GB + `top_k`, F1 fell from 0.453 to 0.264 when the starting coach was hidden. This confirms the ablation: **providing the coach who starts the season matters** (which is what the `hockey_test_season/` folder does).
 
 ---
 
-## B.10 Previsão final para a época de teste (2010/11)
+## B.9 Sensitivity analysis: `turnover` target
 
-O Gradient Boosting é re-treinado com todas as épocas de 1967 a 2009 (938 equipas-época), com hiper-parâmetros afinados nas épocas 2005–2009 (`learning_rate=0.1, max_depth=2, max_iter=100`). As variáveis de 2010 usam as 30 equipas e os **treinadores iniciais reais** de `hockey_test_season/` (nenhum treinador assumido).
+With `turnover` (leaves during **or** after the season), the base rate rises to 35%. Test on 1990–2008 (18 seasons; 2009 has no label because it would need 2010). This run was made with the previous 35-feature version:
 
-**Equipas previstas (risco ≥ 0,50), por ordem de risco:**
-
-| Equipa | Risco bruto (GB) | Probabilidade calibrada | Mudou em 2010/11? |
+| Model | Avg. Precision | ROC AUC | F1 (top-k) |
 |---|---|---|---|
-| ATL — Atlanta Thrashers | 0,587 | 0,336 | não |
-| NYI — New York Islanders | 0,579 | 0,322 | **sim** (Gordon → Capuano) |
-| FLO — Florida Panthers | 0,576 | 0,318 | não |
-| AND — Anaheim Ducks | 0,560 | 0,290 | não |
-| NAS — Nashville Predators | 0,548 | 0,271 | não |
-| TOR — Toronto Maple Leafs | 0,533 | 0,248 | não |
-| NJD — New Jersey Devils | 0,527 | 0,239 | **sim** (MacLean → Lemaire) |
-| CAR — Carolina Hurricanes | 0,502 | 0,206 | não |
-| OTT — Ottawa Senators | 0,501 | 0,205 | não |
+| Logistic Regression | 0.426 | 0.580 | 0.420 |
+| Random Forest | 0.403 | 0.551 | 0.426 |
+| Gradient Boosting | 0.394 | 0.545 | 0.415 |
+| SVM | **0.432** | 0.578 | 0.426 |
+| "Worst teams" baseline | 0.358 | 0.494 | 0.358 |
+| "Nobody changes" baseline (base rate) | 0.352 | 0.500 | 0 |
 
-**Resultado:** 2 acertos, 7 falsos positivos, 0 mudanças falhadas → precisão 22,2 %, recall 100 %, **F1 0,364**.
+The 4 models still beat the baselines, but the signal is weaker (AUC ≈ 0.55–0.58) and the simpler models come out slightly ahead. The absolute F1 values are higher only because there are more positives; the gain over the base rate is **smaller** than with the main definition. Report: [`outputs/coach_change/turnover/report.md`](outputs/coach_change/turnover/report.md).
 
-As probabilidades calibradas permitem ler a previsão de forma direta:
-- O modelo esperava **≈3,6 mudanças** em toda a liga (soma das 30 probabilidades); houve 2.
-- Entre as 9 equipas assinaladas esperava **≈2,4 mudanças** (soma das 9 probabilidades), ou seja, uma precisão esperada de ≈27 %; houve 2 (22 %).
-- Nenhuma equipa passa de 34 %: mesmo a equipa de maior risco tinha 2 em 3 hipóteses de **não** mudar.
+---
 
-| Regra / referência | Lista | Acertos | F1 |
+## B.10 Final prediction for the test season (2010/11)
+
+Gradient Boosting is refitted on all seasons from 1967 to 2009 (938 team-seasons), with hyperparameters tuned on the 2005–2009 seasons (`learning_rate=0.1, max_depth=2, max_iter=100`). The 2010 features use the 30 teams and the **real starting coaches** from `hockey_test_season/` (no coach assumed).
+
+**Predicted teams (risk ≥ 0.50), by order of risk:**
+
+| Team | Raw risk (GB) | Calibrated probability | Changed in 2010/11? |
 |---|---|---|---|
-| **GB + `p50`** (final) | 9 equipas acima | **2 / 2** | **0,364** |
-| GB + `expected_count` (n = 4) | ATL, NYI, FLO, AND | 1 / 2 | 0,333 |
-| GB + `top_k` (k = 5) | ATL, NYI, FLO, AND, NAS | 1 / 2 | 0,286 |
-| Baseline "piores" (k = 5) | EDM, TOR, FLO, CBS, NYI | 1 / 2 | 0,286 |
-| Escolha aleatória de 9 equipas | – | 0,6 esperados | P(apanhar as 2) = 8,3 % |
+| ATL — Atlanta Thrashers | 0.587 | 0.336 | no |
+| NYI — New York Islanders | 0.579 | 0.322 | **yes** (Gordon → Capuano) |
+| FLO — Florida Panthers | 0.576 | 0.318 | no |
+| AND — Anaheim Ducks | 0.560 | 0.290 | no |
+| NAS — Nashville Predators | 0.548 | 0.271 | no |
+| TOR — Toronto Maple Leafs | 0.533 | 0.248 | no |
+| NJD — New Jersey Devils | 0.527 | 0.239 | **yes** (MacLean → Lemaire) |
+| CAR — Carolina Hurricanes | 0.502 | 0.206 | no |
+| OTT — Ottawa Senators | 0.501 | 0.205 | no |
 
-Cuidados na interpretação:
+**Result:** 2 hits, 7 false positives, 0 missed changes → precision 22.2%, recall 100%, **F1 0.364**.
 
-- Com só **2 mudanças reais**, um acerto a mais ou a menos muda o F1 de 0,36 para 0,18. O resultado é coerente com a validação (precisão ≈28 %, F1 esperado ≈0,28 pela seleção aninhada), mas uma época não chega para provar nada.
-- Os riscos estão todos entre 0,50 e 0,59: o modelo vê várias equipas com risco parecido, e o corte em 0,50 é o que decide quantas entram.
-- Os resultados reais de 2010/11 já eram públicos quando a configuração foi fixada, mas a escolha (modelo, regra, variáveis) baseou-se apenas na validação 1990–2009. A comparação com a NHL é uma verificação retrospetiva.
+The calibrated probabilities make the prediction easy to read:
+- The model expected **≈3.6 changes** in the whole league (sum of the 30 probabilities); there were 2.
+- Among the 9 flagged teams it expected **≈2.4 changes** (sum of the 9 probabilities), i.e. an expected precision of ≈27%; there were 2 (22%).
+- No team exceeds 34%: even the riskiest team had a 2-in-3 chance of **not** changing.
 
-Ficheiros: [previsão](outputs/coach_change/official_test/2010/p50_33/final_predictions_2010.csv) · [verificação](outputs/coach_change/official_test/2010/p50_33/coach_change_evaluation_2010.csv) · [métricas](outputs/coach_change/official_test/2010/p50_33/test_metrics_2010.json).
+| Rule / reference | List | Hits | F1 |
+|---|---|---|---|
+| **GB + `p50`** (final) | the 9 teams above | **2 / 2** | **0.364** |
+| GB + `expected_count` (n = 4) | ATL, NYI, FLO, AND | 1 / 2 | 0.333 |
+| GB + `top_k` (k = 5) | ATL, NYI, FLO, AND, NAS | 1 / 2 | 0.286 |
+| "Worst teams" baseline (k = 5) | EDM, TOR, FLO, CBS, NYI | 1 / 2 | 0.286 |
+| Random choice of 9 teams | – | 0.6 expected | P(catching both) = 8.3% |
 
-### B.10.1 A época de teste pode ser qualquer ano depois de 2009
+Caveats:
 
-A pipeline não está presa a 2010. Funciona para **qualquer época de teste** e garante sempre a mesma regra: **nada da época de teste, nem de épocas posteriores, é usado** para treinar, afinar ou avaliar.
+- With only **2 real changes**, one hit more or less moves F1 between 0.36 and 0.18. The result is consistent with validation (precision ≈28%, expected F1 ≈0.28 from nested selection), but a single season does not prove anything.
+- The risks are all between 0.50 and 0.59: the model sees several teams with similar risk, and the 0.50 cut-off is what decides how many get in.
+- The real 2010/11 results were already public when the configuration was fixed, but the choice (model, rule, features) was based only on the 1990–2009 validation. The comparison with the NHL is a retrospective check.
 
-- Por omissão, o ano a prever é a época **a seguir à última época com resultados**.
-- Se os CSV incluírem as linhas da época de teste (equipas e treinadores, sem resultados), o script **deteta sozinho** que é essa a época a prever.
-- Pode também indicar-se o ano à mão: `--predict-year 2012`.
+Files: [prediction](outputs/coach_change/official_test/2010/p50_33/final_predictions_2010.csv) · [check](outputs/coach_change/official_test/2010/p50_33/coach_change_evaluation_2010.csv) · [metrics](outputs/coach_change/official_test/2010/p50_33/test_metrics_2010.json).
 
-| Cenário | O que o script faz |
+### B.10.1 The test season can be any year after 2009
+
+The pipeline is not tied to 2010. It works for **any test season** and always guarantees the same rule: **nothing from the test season, or from later seasons, is used** for training, tuning or evaluation.
+
+- By default, the year to predict is the season **after the last season with results**.
+- If the CSV files include the rows of the test season (teams and coaches, without results), the script **detects automatically** that this is the season to predict.
+- The year can also be given explicitly: `--predict-year 2012`.
+
+| Scenario | What the script does |
 |---|---|
-| CSV com as linhas da época de teste (sem resultados) | Usa os resultados até à época anterior e lê o **treinador que começa** a época (primeiro stint). Os rótulos dessa época são ignorados, mesmo que existam |
-| Equipas e treinadores em ficheiros à parte (como `hockey_test_season/`) | `--roster Teams.csv --start-coaches Coaches.csv` |
-| Só os dados atuais (até 2009) e um ano mais à frente (ex.: 2013) | Avisa que faltam épocas (2010–2012), usa 2009 como "época anterior" e assume que os treinadores de 2009 se mantêm |
-| Um ano passado (ex.: `--predict-year 2008`) | Simula a previsão na véspera dessa época e, no fim, mostra quantas acertou |
-| Treinador inicial em falta numa equipa | Usa o treinador que acabou a época anterior (`start_coach_assumed = 1`). Sem nenhum treinador inicial, passa para `--coach-mode unknown` |
+| CSV files with the rows of the test season (without results) | Uses results up to the previous season and reads the **coach who starts** the season (first stint). Labels of that season are ignored, even if present |
+| Teams and coaches in separate files (like `hockey_test_season/`) | `--roster Teams.csv --start-coaches Coaches.csv` |
+| Only the current data (up to 2009) and a later year (e.g. 2013) | Warns that seasons are missing (2010–2012), uses 2009 as the "previous season" and assumes the 2009 coaches stay |
+| A past year (e.g. `--predict-year 2008`) | Simulates the prediction on the day before that season and, at the end, shows how many it got right |
+| Starting coach missing for a team | Uses the coach who finished the previous season (`start_coach_assumed = 1`). With no starting coach at all, it switches to `--coach-mode unknown` |
 
-Se faltarem épocas entre os dados e o ano de teste, as variáveis de "época anterior" ficam desatualizadas e a previsão perde qualidade. O script avisa quando isso acontece.
+If seasons are missing between the data and the test year, the "previous season" features become outdated and the prediction loses quality. The script warns when this happens.
 
 ---
 
-## B.11 Funcionamento do programa
+## B.11 How the program works
 
 ```mermaid
 flowchart TD
-    A["CSV históricos"] --> B["Uma linha por equipa e época<br/>Alvo histórico: houve mudança?"]
-    B --> C{"Treinador inicial disponível?"}
-    C -->|Sim| D["Usar a identidade conhecida"]
-    C -->|Não| E["Usar o treinador final da época anterior"]
-    D --> F["Construir 33 variáveis de pré-época<br/>Equipa, organização e treinador"]
+    A["Historical CSV files"] --> B["One row per team and season<br/>Historical target: was there a change?"]
+    B --> C{"Starting coach available?"}
+    C -->|Yes| D["Use the known identity"]
+    C -->|No| E["Use the previous season's final coach"]
+    D --> F["Build 33 pre-season features<br/>Team, organisation and coach"]
     E --> F
-    F --> G["Validação walk-forward<br/>Treinar no passado e prever cada época histórica"]
-    G --> H["Comparar modelos e regras<br/>(F1 agregado)"]
-    H --> I["Re-treinar com as épocas anteriores à época alvo"]
-    I --> J["Estimar o risco por equipa e aplicar a regra"]
-    J --> K["Guardar a lista prevista e o risco por equipa"]
+    F --> G["Walk-forward validation<br/>Train on the past and predict each historical season"]
+    G --> H["Compare models and rules<br/>(pooled F1)"]
+    H --> I["Refit with the seasons before the target season"]
+    I --> J["Estimate each team's risk and apply the rule"]
+    J --> K["Save the predicted list and each team's risk"]
 ```
 
-1. **Preparar os dados.** Cruza `Teams`, `Coaches`, `TeamSplits`, `SeriesPost`, `AwardsCoaches` e `Master` e calcula o alvo de cada equipa-época.
-2. **Simular a informação da véspera.** Cada linha usa resultados, experiência e mudanças de épocas anteriores à sua, mais a identidade do treinador inicial.
-3. **Treinar e comparar.** Para cada época histórica, os 4 modelos treinam com as épocas anteriores, afinam os hiper-parâmetros por AP e aprendem os limiares na validação interna.
-4. **Prever a época alvo.** O modelo escolhido é re-treinado com todos os dados anteriores à época alvo. O CSV final guarda o risco e a decisão `predicted_change` de cada equipa; o JSON regista a lista, a regra, os hiper-parâmetros e as épocas de treino.
+1. **Prepare the data.** Joins `Teams`, `Coaches`, `TeamSplits`, `SeriesPost`, `AwardsCoaches` and `Master`, and computes the target of each team-season.
+2. **Simulate the information available the day before.** Each row uses results, experience and changes from seasons before its own, plus the identity of the starting coach.
+3. **Train and compare.** For each historical season, the 4 models are trained on the earlier seasons, tune their hyperparameters by AP and learn the thresholds and the calibration on the inner validation.
+4. **Predict the target season.** The chosen model is refitted on all data before the target season. The final CSV stores each team's raw risk, calibrated probability and `predicted_change` decision; the JSON records the list, the rule, the hyperparameters, the calibration and the training seasons.
 
-Com `--predict-only`, o programa salta a comparação histórica e usa o modelo (`--model`) e a regra (`--rule`) indicados. Continua a afinar os hiper-parâmetros e os limiares nas épocas anteriores à previsão.
+With `--predict-only`, the program skips the historical comparison and uses the given model (`--model`) and rule (`--rule`). It still tunes the hyperparameters, thresholds and calibration on the seasons before the prediction.
 
 ---
 
-## B.12 Melhorias face à primeira versão
+## B.12 Improvements over the first version
 
-| Aspeto | Versão anterior | Versão atual |
+| Aspect | Previous version | Current version |
 |---|---|---|
-| Definição do alvo | "≥2 stints e ≥2 treinadores" (contava interinos que devolvem o lugar, ex.: OTT 2001) | Treinador inicial ≠ treinador final (conjuntos, trata co-treinadores) |
-| Treinador | Treinador que **acabou a época anterior** | Treinador que **começa a época** (conhecido na véspera): carreira, antiguidade, despedimentos anteriores, prémios, ex-jogador, contratação de verão |
-| Variáveis | 19, valores absolutos | 33, relativas à liga (z-scores/percentis), forma no fim da época, playoffs, seca de playoffs |
-| Avaliação | Uma única época de teste (2009, só **3** mudanças) | Walk-forward em **19 épocas** (89 mudanças), com afinação interna também temporal |
-| Treino | Desde 1917 | Desde 1967 (era moderna), com o histórico antigo usado só nas variáveis |
-| Comparação | 3 algoritmos sem afinação | 4 modelos, cada um afinado em cada época, mais 2 baselines |
-| Conjunto previsto | Limiar escolhido em 3 épocas | 5 regras comparadas em 19 épocas; escolha por F1 de validação, com estimativa sem viés por seleção aninhada |
-| Probabilidades | Inflacionadas pelo `class_weight` | Calibração de Platt dentro do walk-forward (Brier do GB 0,187 → 0,137) |
-| Análise | Métricas pontuais | IC por bootstrap de épocas, bootstrap emparelhado, Friedman, calibração, importância fora da amostra, ablação, seleção aninhada, sensibilidade ao alvo |
-| Época de teste | Treinadores de 2010 assumidos | Treinadores iniciais reais de `hockey_test_season/` |
+| Target definition | "≥2 stints and ≥2 coaches" (counted interims who hand the job back, e.g. OTT 2001) | Starting coach ≠ final coach (sets, handles co-coaches) |
+| Coach | Coach who **finished the previous season** | Coach who **starts the season** (known the day before): career, tenure, past dismissals, awards, former player, off-season hire |
+| Features | 19, absolute values | 33, relative to the league (z-scores/percentiles), late-season form, playoffs, playoff drought |
+| Evaluation | A single test season (2009, only **3** changes) | Walk-forward over **19 seasons** (89 changes), with temporal inner tuning |
+| Training | Since 1917 | Since 1967 (modern era), with older history used only in the features |
+| Comparison | 3 algorithms without tuning | 4 models, each tuned in every season, plus 2 baselines |
+| Predicted set | Threshold chosen on 3 seasons | 5 rules compared over 19 seasons; chosen by validation F1, with an unbiased estimate from nested selection |
+| Probabilities | Inflated by `class_weight` | Platt calibration inside the walk-forward (GB Brier 0.187 → 0.137) |
+| Analysis | Point metrics | Season-level bootstrap CIs, paired bootstrap, Friedman, calibration, out-of-sample importance, ablation, nested selection, target sensitivity |
+| Test season | 2010 coaches assumed | Real starting coaches from `hockey_test_season/` |
 
 ---
 
-## B.13 Limitações e conclusões
+## B.13 Limitations and conclusions
 
-**Limitações**
+**Limitations**
 
-- **O problema é intrinsecamente difícil.** ROC AUC ≈ 0,63 significa que há sinal, mas a maior parte dos despedimentos depende de fatores fora dos dados: dono do clube, salários, lesões, balneário e, sobretudo, o **início da época atual**, que por definição não podemos usar.
-- **Poucos positivos.** ≈5 mudanças por época: o F1 de uma época é muito instável. As conclusões devem apoiar-se nos resultados agregados e nos intervalos de confiança, não numa época isolada (incluindo 2010/11, com 2 mudanças).
-- **Seleção otimista.** O F1 de 0,341 é o melhor de 20 pares na mesma validação. A seleção aninhada mostra que o valor a esperar em épocas novas é ≈0,28, e que a vantagem no F1 sobre a baseline "piores" não é significativa.
-- **Calibração com poucos dados.** A calibração de Platt é aprendida em 5 épocas (≈150 equipas, ≈25–35 mudanças). Funciona bem no agregado, mas cada probabilidade individual tem incerteza.
-- **Mudanças de regime.** A liga e a taxa de mudanças variaram ao longo do tempo; as variáveis relativas à liga atenuam, mas não eliminam, este efeito.
+- **The problem is inherently hard.** ROC AUC ≈ 0.63 means there is signal, but most dismissals depend on factors outside the data: ownership, salaries, injuries, the locker room and, above all, the **start of the current season**, which by definition cannot be used.
+- **Few positives.** ≈5 changes per season: the F1 of a single season is very unstable. Conclusions should rely on pooled results and confidence intervals, not on an isolated season (including 2010/11, with 2 changes).
+- **Optimistic selection.** The F1 of 0.341 is the best of 20 pairs on the same validation. Nested selection shows that the value to expect on new seasons is ≈0.28, and that the F1 advantage over the "worst teams" baseline is not significant.
+- **Calibration with little data.** The Platt calibration is learned on 5 seasons (≈150 teams, ≈25–35 changes). It works well in aggregate, but each individual probability is uncertain.
+- **Regime changes.** The league and the change rate varied over time; the league-relative features reduce, but do not remove, this effect.
 
-**Conclusões**
+**Conclusions**
 
-1. Os 4 modelos batem a baseline trivial e, na ordenação, a heurística "despede-se quem perdeu".
-2. O **Gradient Boosting** é o melhor a ordenar o risco (AP 0,315, significativamente melhor do que a LR, a RF e a heurística) e tem o maior F1 (0,341 com `p50`). A estimativa sem viés do procedimento de seleção é F1 ≈0,28.
-3. Depois de calibradas, as probabilidades são realistas e mostram o limite do problema: **nenhuma equipa passa de ≈35 % de probabilidade** de mudar de treinador antes de a época começar.
-4. A maior parte do ganho vem de **saber quem é o treinador que começa a época**: o seu historial, há quanto tempo está no clube e se é uma contratação nova. Sem essas variáveis, os modelos não fazem melhor do que olhar para a tabela do ano anterior.
-5. A relação entre antiguidade e despedimento **não é linear** (risco máximo à 3.ª–4.ª época), o que favorece modelos de árvores.
-6. Na época de teste 2010/11, o modelo final assinalou 9 equipas e apanhou as 2 mudanças reais (F1 0,364). O modelo esperava ≈2,4 mudanças entre essas 9 equipas, o que está em linha com o resultado.
+1. The 4 models beat the trivial baseline and, in ranking, the "the losing coach gets fired" heuristic.
+2. **Gradient Boosting** is the best at ranking risk (AP 0.315, significantly better than LR, RF and the heuristic) and has the highest F1 (0.341 with `p50`). The unbiased estimate of the selection procedure is F1 ≈0.28.
+3. After calibration, the probabilities are realistic and show the limit of the problem: **no team exceeds ≈35% probability** of changing coach before the season starts.
+4. Most of the gain comes from **knowing who the coach starting the season is**: their record, how long they have been at the club and whether they are a new hire. Without these features, the models do no better than looking at the previous year's standings.
+5. The relationship between tenure and dismissal is **not linear** (highest risk in the 3rd–4th season), which favours tree models.
+6. In the 2010/11 test season, the final model flagged 9 teams and caught the 2 real changes (F1 0.364). The model expected ≈2.4 changes among those 9 teams, which is in line with the result.
 
 ---
 
-## B.14 Como correr
+## B.14 How to run
 
 ```powershell
-# Experiência completa (≈7 min): validação 1990–2009, comparação, seleção aninhada, estatística,
-# gráficos e previsão para 2010 (a regra automática escolhe GB + p50)
+# Full experiment (~7 min): 1990–2009 validation, comparison, nested selection, statistics,
+# figures and prediction for 2010 (the automatic rule chooses GB + p50)
 python predict_coach_changes.py --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known
 
-# Só a previsão final (rápido): configuração escolhida para a apresentação
+# Final prediction only (fast): configuration chosen for the presentation
 python predict_coach_changes.py --data-dir raw_data --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known --predict-only --model gradient_boosting --rule p50 --output-dir outputs/coach_change/official_test/2010/p50_33
 
-# Análise de sensibilidade com a definição alternativa
+# Sensitivity analysis with the alternative definition
 python predict_coach_changes.py --label turnover --no-final --skip-ablation
 ```
 
-Outras opções: `--data-dir`, `--label {in_season,any_in_season,turnover}`, `--predict-year`, `--predict-only`, `--model`, `--roster`, `--start-coaches`, `--coach-mode {auto,known,unknown}`, `--compare-coach-modes`, `--rule {auto,top_k,threshold_f1,threshold_f05,p50,expected_count}`, `--selection-metric {f1,f0.5}`, `--nested-burn-in`, `--test-from`, `--test-to`, `--output-dir`.
+Other options: `--data-dir`, `--label {in_season,any_in_season,turnover}`, `--predict-year`, `--predict-only`, `--model`, `--roster`, `--start-coaches`, `--coach-mode {auto,known,unknown}`, `--compare-coach-modes`, `--rule {auto,top_k,threshold_f1,threshold_f05,p50,expected_count}`, `--selection-metric {f1,f0.5}`, `--nested-burn-in`, `--test-from`, `--test-to`, `--output-dir`.
 
-| Saída (`outputs/coach_change/<label>/<modo>/`) | Conteúdo |
+| Output (`outputs/coach_change/<label>/<mode>/`) | Contents |
 |---|---|
-| `report.md` | Relatório com todas as tabelas e figuras |
-| `comparison.csv`, `per_season.csv`, `decision_comparison.csv` | Métricas agregadas (incluindo Brier bruto e calibrado), por época e por par modelo–regra |
-| `nested_selection.csv`, `nested_summary.csv` | Par escolhido em cada época pela seleção aninhada e a sua avaliação |
-| `bootstrap_ci.csv`, `paired_vs_best.csv` | Intervalos de confiança e comparações emparelhadas |
-| `permutation_importance.csv`, `ablation_no_coach_features.csv` | Importância das variáveis e ablação |
-| `backtest_predictions.csv`, `fold_details.csv` | Todas as previsões do walk-forward e os hiper-parâmetros/limiares de cada época |
-| `final_predictions_<ano>.csv`, `final_selection_<ano>.json`, `final_model_<ano>.joblib` | Previsão final (risco bruto `p_*` e probabilidade calibrada `prob_*` de cada modelo), resumo (equipas, regra, k, calibração, n.º esperado de mudanças, épocas de treino) e modelo treinado |
-| `dataset.csv` | Matriz de variáveis completa |
+| `report.md` | Report with all tables and figures |
+| `comparison.csv`, `per_season.csv`, `decision_comparison.csv` | Pooled metrics (including raw and calibrated Brier), per season and per model–rule pair |
+| `nested_selection.csv`, `nested_summary.csv` | Pair chosen in each season by nested selection, and its evaluation |
+| `bootstrap_ci.csv`, `paired_vs_best.csv` | Confidence intervals and paired comparisons |
+| `permutation_importance.csv`, `ablation_no_coach_features.csv` | Feature importance and ablation |
+| `backtest_predictions.csv`, `fold_details.csv` | All walk-forward predictions and each season's hyperparameters/thresholds/calibration |
+| `final_predictions_<year>.csv`, `final_selection_<year>.json`, `final_model_<year>.joblib` | Final prediction (raw risk `p_*` and calibrated probability `prob_*` for each model), summary (teams, rule, k, calibration, expected number of changes, training seasons) and trained model |
+| `dataset.csv` | Full feature matrix |
 
-Os gráficos ficam em `plots/coach_change/<label>/<modo>/` (ex.: `plots/coach_change/in_season/known/`).
+Figures are saved in `plots/coach_change/<label>/<mode>/` (e.g. `plots/coach_change/in_season/known/`).
