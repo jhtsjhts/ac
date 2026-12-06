@@ -5,7 +5,7 @@ Pre-season predictions for the 2010 NHL season, using only the historical data u
 | Task | Question | Folder | Documentation |
 |---|---|---|---|
 | **(a) Ranking** | Final regular-season division ranking of each team | `ranking/` | `ranking/README.md` and the README in each step folder |
-| **(b) Coaching changes** | Which teams will change coach during the season | `coach_change/`, `predict_coach_changes.py` | Part B of `model_explanation.md` |
+| **(b) Coaching changes** | Which teams will change coach during the season | `coach_change/`, `predict_coach_changes.py` | Section "Task (b)" below and `presentation.pptx` |
 | **(c) Penalty minutes (PIM)** | How many penalty minutes each player will accumulate | `pim_c/` | `pim_c/README.md` |
 
 ## Structure
@@ -23,9 +23,7 @@ Pre-season predictions for the 2010 NHL season, using only the historical data u
 | `pim_c/` | **Task (c)**: numbered scripts `01`–`10`, data in `pim_c/data/`, figures in `pim_c/plots/` |
 | `plots/` | Figures (task (b) figures are in `plots/coach_change/in_season/known/`) |
 | `outputs/` | Generated results of task (b). Only the files cited in the documentation are tracked in Git |
-| `model_explanation.md` | Explanation of the models (Part 1: normalization and simple model; Part B: task (b)) |
-| `relatorio_objetivo_b.md` | Task (b) text for the report |
-| `coach_change_experiments.md` | Log of the task (b) experiments |
+| `presentation.pptx` | Presentation and report of the three tasks (main slides followed by annexes) |
 
 ## Requirements
 
@@ -79,7 +77,7 @@ python pim_c/10_model_visualization.py
 
 ## Task (b): coaching changes
 
-The model predicts, on the day before the first game, which teams will change coach **during** the season. The final configuration is Gradient Boosting with 33 pre-season features and the `p50` rule. Details are in Part B of `model_explanation.md`.
+The model predicts, on the day before the first game, which teams will change coach **during** the season. The final configuration is Gradient Boosting with 33 pre-season features and the `p50` rule. Details are in the task (b) slides and annexes of `presentation.pptx`.
 
 ### Predicting another season
 
