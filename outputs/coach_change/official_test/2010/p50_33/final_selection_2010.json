@@ -1,0 +1,32 @@
+{
+  "year": 2010,
+  "model": "gradient_boosting",
+  "rule": "p50",
+  "coach_mode": "known",
+  "seasons_without_data": [],
+  "start_coaches_assumed": 0,
+  "start_coaches_missing": 0,
+  "expected_changes": 3.646105828234498,
+  "params": "learning_rate=0.1, max_depth=2, max_iter=100",
+  "inner_ap": 0.4286126811576662,
+  "threshold": 0.49523797348621434,
+  "threshold_f05_value": 0.6412411372133476,
+  "calibration_slope": 1.9564927075088874,
+  "calibration_intercept": -1.3671460199629764,
+  "k": 5,
+  "train_first": 1967,
+  "train_last": 2009,
+  "train_rows": 938,
+  "train_positive_rate": 0.2025586353944563,
+  "teams": [
+    "ATL",
+    "NYI",
+    "FLO",
+    "AND",
+    "NAS",
+    "TOR",
+    "NJD",
+    "CAR",
+    "OTT"
+  ]
+}

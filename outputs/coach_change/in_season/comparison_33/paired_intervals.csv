@@ -1,0 +1,5 @@
+period,winner_model,winner_rule,reference_model,reference_rule,observed_f1_difference,ci_low,ci_high
+1990-2009,gradient_boosting,p50,gradient_boosting,threshold_f1,0.007473841554559046,-0.029870471052577785,0.04806265417695675
+1990-2009,gradient_boosting,p50,worst_teams,top_k,0.07851209292067923,-0.024835991250949877,0.17978292674220647
+2005-2009,gradient_boosting,top_k,gradient_boosting,p50,0.019977802441731418,-0.046747395099971834,0.08556149732620316
+2005-2009,gradient_boosting,top_k,worst_teams,top_k,0.2641509433962264,0.1132075471698113,0.4067796610169492
