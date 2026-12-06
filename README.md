@@ -1,85 +1,85 @@
-# Projeto AC — Hóquei no gelo (NHL)
+# AC Project — Ice Hockey (NHL)
 
-Previsões sobre a liga NHL a partir dos dados históricos em `raw_data/`.
+Predictions about the NHL league from the historical data in `raw_data/`.
 
-## Estrutura
+## Structure
 
-| Caminho | Conteúdo |
+| Path | Contents |
 |---|---|
-| `raw_data/` | Dados originais (CSV) fornecidos para o projeto |
-| `hockey_test_season/` | Época de teste 2010: equipas e treinadores iniciais, sem resultados |
-| `normalization_scripts/`, `normalized_data/`, `normalized_glossary.md` | Normalização das tabelas de equipas e treinadores |
-| `model.py` | Modelo simples de referência (classificação e mudanças de treinador) |
-| `coach_change/`, `predict_coach_changes.py` | **Tarefa (b):** prever que equipas vão mudar de treinador durante a época |
-| `compare_coach_team_features.py` | Experiência auxiliar da tarefa (b) |
-| `tests/` | Testes das variáveis da tarefa (b) |
-| `plots/` | Gráficos (os da tarefa (b) estão em `plots/coach_change/in_season/known/`) |
-| `outputs/` | Resultados gerados. Só os ficheiros citados na documentação estão no Git |
-| `model_explanation.md` | Explicação dos modelos (Parte 1: normalização e modelo simples; Parte B: tarefa (b)) |
-| `relatorio_objetivo_b.md` | Texto da tarefa (b) para o relatório |
-| `coach_change_experiments.md` | Registo das experiências da tarefa (b) |
+| `raw_data/` | Original data (CSV) provided for the project |
+| `hockey_test_season/` | 2010 test season: teams and starting coaches, without results |
+| `normalization_scripts/`, `normalized_data/`, `normalized_glossary.md` | Normalization of the team and coach tables |
+| `model.py` | Simple reference model (rankings and coaching changes) |
+| `coach_change/`, `predict_coach_changes.py` | **Task (b):** predict which teams will change coach during the season |
+| `compare_coach_team_features.py` | Auxiliary experiment for task (b) |
+| `tests/` | Tests for the task (b) features |
+| `plots/` | Figures (task (b) figures are in `plots/coach_change/in_season/known/`) |
+| `outputs/` | Generated results. Only the files cited in the documentation are tracked in Git |
+| `model_explanation.md` | Explanation of the models (Part 1: normalization and simple model; Part B: task (b)) |
+| `relatorio_objetivo_b.md` | Task (b) text for the report |
+| `coach_change_experiments.md` | Log of the task (b) experiments |
 
-## Requisitos
+## Requirements
 
-Python 3.11+ com `pandas`, `numpy`, `scikit-learn`, `scipy`, `matplotlib` e `joblib`:
+Python 3.11+ with `pandas`, `numpy`, `scikit-learn`, `scipy`, `matplotlib` and `joblib`:
 
 ```bash
 pip install pandas numpy scikit-learn scipy matplotlib joblib
 ```
 
-## Como correr
+## How to run
 
 ```bash
-# Normalização dos dados e modelo simples
+# Data normalization and simple model
 python normalization_scripts/run_normalization.py
 python model.py --year 2009
 
-# Tarefa (b): previsão para a época de teste 2010 (≈30 s)
+# Task (b): prediction for the 2010 test season (~30 s)
 python predict_coach_changes.py --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known --predict-only --model gradient_boosting --rule p50
 
-# Tarefa (b): experiência completa, com validação, comparação dos 4 modelos, relatório e gráficos (≈7 min)
+# Task (b): full experiment, with validation, comparison of the 4 models, report and figures (~7 min)
 python predict_coach_changes.py --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known
 ```
 
-## Tarefa (b): mudanças de treinador
+## Task (b): coaching changes
 
-O modelo prevê, na véspera do primeiro jogo, que equipas vão mudar de treinador **durante** a época. A configuração final é Gradient Boosting com 33 variáveis de pré-época e a regra `p50`. Os detalhes estão na Parte B de `model_explanation.md`.
+The model predicts, on the day before the first game, which teams will change coach **during** the season. The final configuration is Gradient Boosting with 33 pre-season features and the `p50` rule. Details are in Part B of `model_explanation.md`.
 
-### Prever outra época
+### Predicting another season
 
-Qualquer época pode ser prevista com `--predict-year`. O modelo treina só com as épocas anteriores.
+Any season can be predicted with `--predict-year`. The model is trained only on earlier seasons.
 
 ```bash
-# Época 2012, com as equipas e os treinadores que começam essa época
-python predict_coach_changes.py --predict-year 2012 --roster equipas_2012.csv --start-coaches treinadores_2012.csv --coach-mode known --predict-only --model gradient_boosting --rule p50
+# 2012 season, with the teams and the coaches who start that season
+python predict_coach_changes.py --predict-year 2012 --roster teams_2012.csv --start-coaches coaches_2012.csv --coach-mode known --predict-only --model gradient_boosting --rule p50
 
-# Pasta com CSV novos no formato de raw_data/; a época a prever é detetada automaticamente
-python predict_coach_changes.py --data-dir dados_novos --predict-only --model gradient_boosting --rule p50
+# Folder with new CSV files in the raw_data/ format; the season to predict is detected automatically
+python predict_coach_changes.py --data-dir new_data --predict-only --model gradient_boosting --rule p50
 ```
 
-- `--roster`: CSV com a coluna `tmID` (e, opcionalmente, `franchID` e `name`). Os ficheiros `Teams.csv` e `Coaches.csv` de `hockey_test_season/` servem como exemplo.
-- `--start-coaches`: CSV com as colunas `tmID,coachID` dos treinadores que começam a época. Sem este ficheiro, assume-se o treinador que acabou a época anterior, e a previsão perde qualidade.
-- Se faltarem épocas entre os dados e o ano pedido, o script avisa e usa a última época com resultados.
+- `--roster`: CSV with the `tmID` column (and, optionally, `franchID` and `name`). The `Teams.csv` and `Coaches.csv` files in `hockey_test_season/` can be used as examples.
+- `--start-coaches`: CSV with the columns `tmID,coachID` of the coaches who start the season. Without this file, the coach who finished the previous season is assumed, and the prediction loses quality.
+- If seasons are missing between the data and the requested year, the script warns and uses the last season with results.
 
-### Onde ficam os resultados
+### Where the results are saved
 
-| Caminho | Conteúdo |
+| Path | Contents |
 |---|---|
-| `outputs/coach_change/in_season/known/final_predictions_<ano>.csv` | Previsão por equipa. Com `--output-dir` vai para a pasta indicada |
-| `outputs/coach_change/in_season/known/final_selection_<ano>.json` | Resumo: equipas previstas, modelo, regra, hiperparâmetros e número esperado de mudanças |
-| `outputs/coach_change/in_season/known/report.md` | Relatório da experiência completa (comparação dos 4 modelos, estatística, seleção aninhada) |
-| `plots/coach_change/in_season/known/` | Gráficos da experiência completa |
+| `outputs/coach_change/in_season/known/final_predictions_<year>.csv` | Prediction per team. With `--output-dir` it goes to the given folder |
+| `outputs/coach_change/in_season/known/final_selection_<year>.json` | Summary: predicted teams, model, rule, hyperparameters and expected number of changes |
+| `outputs/coach_change/in_season/known/report.md` | Report of the full experiment (comparison of the 4 models, statistics, nested selection) |
+| `plots/coach_change/in_season/known/` | Figures of the full experiment |
 
-### Como ler `final_predictions_<ano>.csv`
+### Reading `final_predictions_<year>.csv`
 
-| Coluna | Significado |
+| Column | Meaning |
 |---|---|
-| `tmID`, `name` | Equipa |
-| `start_coachID` | Treinador que começa a época |
-| `start_coach_assumed` | `1` se o treinador não foi fornecido e se assumiu o da época anterior |
-| `p_<modelo>` | Risco bruto do modelo. Serve para ordenar as equipas, mas está inflacionado e não é uma probabilidade real. A regra `p50` assinala as equipas com risco ≥ 0,50 |
-| `prob_<modelo>` | Probabilidade calibrada de a equipa mudar de treinador durante a época. A soma da coluna dá o número de mudanças esperado |
-| `predicted_change` | `1` se a equipa faz parte da lista prevista |
-| `actual_change` | Só aparece ao prever uma época passada: `1` se houve mudança, para comparar com a previsão |
+| `tmID`, `name` | Team |
+| `start_coachID` | Coach who starts the season |
+| `start_coach_assumed` | `1` if the coach was not provided and the previous season's coach was assumed |
+| `p_<model>` | Raw model risk. Used to rank the teams, but it is inflated and is not a real probability. The `p50` rule flags the teams with risk ≥ 0.50 |
+| `prob_<model>` | Calibrated probability that the team changes coach during the season. The column sum gives the expected number of changes |
+| `predicted_change` | `1` if the team is in the predicted list |
+| `actual_change` | Only present when predicting a past season: `1` if there was a change, to compare with the prediction |
 
-As equipas estão ordenadas da de maior para a de menor risco.
+Teams are sorted from highest to lowest risk.
