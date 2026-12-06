@@ -1,20 +1,28 @@
 # AC Project — Ice Hockey (NHL)
 
-Predictions about the NHL league from the historical data in `raw_data/`.
+Pre-season predictions for the 2010 NHL season, using only the historical data up to 2009 in `raw_data/`. The project has three tasks:
+
+| Task | Question | Folder | Documentation |
+|---|---|---|---|
+| **(a) Ranking** | Final regular-season division ranking of each team | `ranking/` | `ranking/README.md` and the README in each step folder |
+| **(b) Coaching changes** | Which teams will change coach during the season | `coach_change/`, `predict_coach_changes.py` | Part B of `model_explanation.md` |
+| **(c) Penalty minutes (PIM)** | How many penalty minutes each player will accumulate | `pim_c/` | `pim_c/README.md` |
 
 ## Structure
 
 | Path | Contents |
 |---|---|
 | `raw_data/` | Original data (CSV) provided for the project |
-| `hockey_test_season/` | 2010 test season: teams and starting coaches, without results |
+| `hockey_test_season/` | 2010 test season: teams, starting coaches and rosters, without results |
 | `normalization_scripts/`, `normalized_data/`, `normalized_glossary.md` | Normalization of the team and coach tables |
 | `model.py` | Simple reference model (rankings and coaching changes) |
-| `coach_change/`, `predict_coach_changes.py` | **Task (b):** predict which teams will change coach during the season |
+| `ranking/` | **Task (a)**, organised by CRISP-DM phase: `bu/` (business understanding), `du/` (data understanding), `dp/` (data preparation), `models/` (modelling), `evaluation/` (evaluation and 2010 rankings) |
+| `coach_change/`, `predict_coach_changes.py` | **Task (b)**: predict which teams will change coach during the season |
 | `compare_coach_team_features.py` | Auxiliary experiment for task (b) |
 | `tests/` | Tests for the task (b) features |
+| `pim_c/` | **Task (c)**: numbered scripts `01`–`10`, data in `pim_c/data/`, figures in `pim_c/plots/` |
 | `plots/` | Figures (task (b) figures are in `plots/coach_change/in_season/known/`) |
-| `outputs/` | Generated results. Only the files cited in the documentation are tracked in Git |
+| `outputs/` | Generated results of task (b). Only the files cited in the documentation are tracked in Git |
 | `model_explanation.md` | Explanation of the models (Part 1: normalization and simple model; Part B: task (b)) |
 | `relatorio_objetivo_b.md` | Task (b) text for the report |
 | `coach_change_experiments.md` | Log of the task (b) experiments |
@@ -29,17 +37,45 @@ pip install pandas numpy scikit-learn scipy matplotlib joblib
 
 ## How to run
 
+All commands are run from the project root.
+
 ```bash
 # Data normalization and simple model
 python normalization_scripts/run_normalization.py
 python model.py --year 2009
+
+# Task (a): ranking — data understanding, data preparation, modelling, evaluation and 2010 rankings
+python ranking/du/du.py
+python ranking/dp/dp.py
+python ranking/models/train.py
+python ranking/evaluation/eval.py
 
 # Task (b): prediction for the 2010 test season (~30 s)
 python predict_coach_changes.py --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known --predict-only --model gradient_boosting --rule p50
 
 # Task (b): full experiment, with validation, comparison of the 4 models, report and figures (~7 min)
 python predict_coach_changes.py --predict-year 2010 --roster hockey_test_season/Teams.csv --start-coaches hockey_test_season/Coaches.csv --coach-mode known
+
+# Task (c): PIM — run the scripts in order
+python pim_c/01_clean_players.py
+python pim_c/02_build_dataset.py
+python pim_c/03_train_baseline.py
+python pim_c/04_two_stage_model.py
+python pim_c/05_final_evaluation.py
+python pim_c/06_predict_2010.py
+python pim_c/07_add_player_features.py
+python pim_c/08_compare_features.py
+python pim_c/09_data_visualization.py
+python pim_c/10_model_visualization.py
 ```
+
+### Main results
+
+| Task | Final prediction | Model comparison |
+|---|---|---|
+| (a) | `ranking/evaluation/pred_2010.csv` | `ranking/evaluation/metrics.csv` |
+| (b) | `outputs/coach_change/official_test/2010/p50_33/final_predictions_2010.csv` | `outputs/coach_change/in_season/known/comparison.csv` |
+| (c) | `pim_c/data/pim_predictions_2010_final.csv` | `pim_c/data/pim_final_comparison.csv` |
 
 ## Task (b): coaching changes
 
